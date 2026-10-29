@@ -74,6 +74,7 @@ export const openApiSpec: OpenApiSpec = {
                 allowedDurations: { type: 'array', items: { type: 'string' }, description: 'Durations a new key may have (litellm.keys.allowedDurations); "never" means no expiry' },
                 allowUnlimitedBudget: { type: 'boolean' },
                 teamRequired: { type: 'boolean' },
+                fixedTeam: { type: 'string' },
               } },
               display: { type: 'object', properties: {
                 hideTeamBudgetForMembers: { type: 'boolean' },
