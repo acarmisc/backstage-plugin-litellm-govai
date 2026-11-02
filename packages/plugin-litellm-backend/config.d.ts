@@ -339,9 +339,21 @@ export interface Config {
        * CLI bridge) rejects any other team_id, or none, with a 400 error.
        * Users who are not in this team cannot generate keys. Keys from the
        * OpenCode connect flow (litellm.opencode) are not covered.
-       * When omitted, users pick any of their own teams.
+       * When omitted, users pick any of their own teams. Startup fails if
+       * personalOnly is also true.
        */
       fixedTeam?: string;
+      /**
+       * When true, every key is personal and Backstage shows no teams. Key
+       * creation (UI, CLI bridge and OpenCode connect) rejects a team with a
+       * 400 error, GET /teams returns [] and the team usage routes return
+       * 404. teamRequired then defaults to false. The plugin fails to start
+       * while team settings are also set: keyGeneration.teamRequired: true,
+       * keyGeneration.fixedTeam, teamAdmin.group, provisioning.defaults.teams,
+       * provisioning.roles[].teams or opencode.requireTeam: true.
+       * @default false
+       */
+      personalOnly?: boolean;
     };
 
     /**

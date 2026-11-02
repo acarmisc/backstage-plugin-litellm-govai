@@ -36,6 +36,9 @@ Request flow for `/api/litellm/bridge/*`:
    is no Backstage credential to authorize.
    With `litellm.keyGeneration.fixedTeam` set, `team_id` must be that team. Any
    other value, or none, is rejected with `400` and an error that names the team.
+   With `litellm.keyGeneration.personalOnly`, any `team_id` is rejected with
+   `400`, `/bridge/user/info` returns no teams, and `/bridge/mcp` and
+   `/bridge/models?team_id=` return `404`.
 
 Because the user id comes from `preferred_username`, make sure users cannot
 edit their username in the Keycloak realm (the default).

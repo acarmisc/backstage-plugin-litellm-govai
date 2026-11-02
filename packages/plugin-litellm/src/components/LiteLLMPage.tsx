@@ -167,7 +167,7 @@ export const LiteLLMPage: FC = () => {
     userInfo,
     keys,
     models: allModels,
-    teams: allTeams,
+    teams: teamsFromApi,
     config: liteLlmConfig,
     loadingFields: profileLoadingFields,
     errors: profileErrors,
@@ -181,6 +181,12 @@ export const LiteLLMPage: FC = () => {
   const keysError = profileErrors.keys;
   const modelsError = profileErrors.models;
   const teamsError = profileErrors.teams;
+
+  // Personal-only keys: the page shows no teams anywhere, and no Teams tab;
+  // ?tab=teams lands on Overview.
+  const personalOnly = liteLlmConfig?.keyGeneration?.personalOnly === true;
+  const allTeams = useMemo(() => (personalOnly ? [] : teamsFromApi), [personalOnly, teamsFromApi]);
+  const shownTab: PageTab = personalOnly && activeTab === 'teams' ? 'overview' : activeTab;
 
   // Teams the caller administers by group ownership (not membership). Only
   // fetched when team management is enabled; failures degrade to an empty list.
@@ -428,7 +434,7 @@ export const LiteLLMPage: FC = () => {
 
   const pageTabs = (
     <Tabs
-      value={activeTab}
+      value={shownTab}
       onChange={(_, v) => selectTab(v as PageTab)}
       variant="scrollable"
       scrollButtons="auto"
@@ -442,7 +448,7 @@ export const LiteLLMPage: FC = () => {
     >
       <Tab label="Overview" value="overview" />
       <Tab label="Keys" value="keys" />
-      <Tab label="Teams" value="teams" />
+      {!personalOnly && <Tab label="Teams" value="teams" />}
       <Tab label="Models" value="models" />
       <Tab label="Insights" value="insights" />
       {(userInfo?.can_view_audit || !!userInfo?.managed_groups?.length) && <Tab label="Users Monitoring" value="users-monitoring" />}
@@ -465,7 +471,7 @@ export const LiteLLMPage: FC = () => {
       </Box>
 
       <Content>
-        {activeTab === 'overview' && (() => {
+        {shownTab === 'overview' && (() => {
         // Show onboarding when keys have loaded without error and list is empty
         if (!keysLoading && !keysError && keys?.length === 0) {
           return (
@@ -561,7 +567,7 @@ export const LiteLLMPage: FC = () => {
         );
       })()}
 
-      {activeTab === 'teams' && (() => {
+      {shownTab === 'teams' && (() => {
         if (teamsError) {
           return (
             <Alert severity="error">
@@ -621,6 +627,8 @@ export const LiteLLMPage: FC = () => {
             allModels={allModels ?? []}
             teams={teams ?? []}
             loading={modelsLoading}
+            personalOnly={personalOnly}
+            userModels={userInfo?.models}
           />
         );
       })()}

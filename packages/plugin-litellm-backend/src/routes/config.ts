@@ -24,6 +24,7 @@ export function registerConfigRoutes(router: Router, ctx: RouterContext): void {
         teamRequired: ctx.teamRequired,
         allowedDurations: ctx.keyValidationConfig.allowedDurations,
         fixedTeam: ctx.fixedTeam,
+        personalOnly: ctx.personalOnly,
       },
       keyActions: { allowOwnerResetSpend: ctx.allowOwnerResetSpend },
       opencode: { enabled: ctx.opencodeCfg.enabled },

@@ -115,6 +115,10 @@ litellm:
     # Put every key in this LiteLLM team (a team_id). The form preselects it
     # and locks the team picker; the backend rejects any other team.
     # fixedTeam: 1f0c6a52-3d7e-4b9a-8c21-5e4f7a9b0d13   # default: unset
+    # Every key is personal and Backstage shows no teams: the form has no
+    # Team field and the backend rejects any team. Defaults teamRequired to
+    # false, and startup fails while team settings are also set.
+    # personalOnly: true   # default: false
 
   # Optional — hide real team budget dollars while still showing the level
   # of consumption (percent of cap, ok/near/over status, reset window).
@@ -220,9 +224,10 @@ litellm:
 | `litellm.provisioning.roles[].rpmLimit` | number | no | — | Overrides default for group |
 | `litellm.provisioning.roles[].metadata` | object | no | — | Merged over default metadata |
 | `litellm.keyGeneration.allowUnlimitedBudget` | boolean | no | `false` | Show the "Unlimited budget" checkbox in the Generate New Key form |
-| `litellm.keyGeneration.teamRequired` | boolean | no | `true` | Require a team to be selected before a key can be generated |
+| `litellm.keyGeneration.teamRequired` | boolean | no | `true` (`false` with `personalOnly`) | Require a team to be selected before a key can be generated |
 | `litellm.keyGeneration.defaultBudget` | number | no | — | Budget (USD) the [CLI bridge](cli-bridge.md) applies when the CLI sends no `max_budget` and unlimited budgets are disallowed. Independent of `provisioning.defaults.maxBudget`; must be positive and no greater than `litellm.keys.maxBudget` (the bridge fails to start otherwise). Unset keeps the provisioning-default fallback |
-| `litellm.keyGeneration.fixedTeam` | string | no | — | LiteLLM `team_id` every generated key must use. The form locks the team picker to it, and `POST /keys/generate` and `POST /bridge/keys` reject any other `team_id`, or none, with `400`. Users outside the team cannot generate keys. The OpenCode connect flow is not affected |
+| `litellm.keyGeneration.fixedTeam` | string | no | — | LiteLLM `team_id` every generated key must use. The form locks the team picker to it, and `POST /keys/generate` and `POST /bridge/keys` reject any other `team_id`, or none, with `400`. Users outside the team cannot generate keys. The OpenCode connect flow is not affected. The plugin fails to start if `personalOnly` is also true |
+| `litellm.keyGeneration.personalOnly` | boolean | no | `false` | Make every key personal and hide teams. Key creation (`POST /keys/generate`, `POST /bridge/keys`, `/opencode/connect`) rejects a team with `400`, `GET /teams` returns `[]`, the team usage routes return `404`, and the UI drops the Teams tab and the Team field. The Models tab lists the models the user may use (no Team dropdown), and the budget widget's full view hides the Team level. The plugin fails to start if `keyGeneration.teamRequired: true`, `keyGeneration.fixedTeam`, `teamAdmin.group`, `provisioning.defaults.teams`, `provisioning.roles[].teams` or `opencode.requireTeam: true` is also set |
 | `litellm.keys.maxBudget` | number | no | `100` | Server-side ceiling (USD) for a key's `max_budget` on generate/update |
 | `litellm.keys.maxTpm` | number | no | `100000` | Server-side ceiling for a key's tokens-per-minute limit |
 | `litellm.keys.maxRpm` | number | no | `1000` | Server-side ceiling for a key's requests-per-minute limit |

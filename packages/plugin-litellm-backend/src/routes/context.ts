@@ -45,6 +45,7 @@ export interface RouterContext {
   userProvisioning: UserProvisioning;
   auditGroup: string | undefined;
   allowUnlimitedBudget: boolean;
+  personalOnly: boolean;
   teamRequired: boolean;
   fixedTeam: string | undefined;
   allowOwnerResetSpend: boolean;
