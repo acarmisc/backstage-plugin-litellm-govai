@@ -7,6 +7,7 @@ import {
   readProvisioningDefaults,
   ProvisioningError,
   getOrProvisionUser,
+  UserProvisioning,
   effectiveUserId,
   provisionUser,
 } from './provisioning';
@@ -572,5 +573,71 @@ describe('getOrProvisionUser', () => {
         return true;
       },
     );
+  });
+});
+
+describe('UserProvisioning', () => {
+  const defaults: any = { maxBudget: 10, budgetDuration: '30d', models: [], teams: [], metadata: {} };
+  const create = (client: any, catalogClient = mockCatalogClient()) =>
+    new UserProvisioning({
+      client,
+      provisioningEnabled: true,
+      provisioningDefaults: defaults,
+      roleConfigs: [],
+      catalogClient,
+      auth: mockAuth(),
+      logger: silentLogger(),
+    });
+
+  test('coalesces concurrent Backstage provisioning within an instance', async () => {
+    let created = false;
+    let createCalls = 0;
+    const client = mockClient({
+      getUserInfo: async () => (created ? { user_id: 'parallel' } : null),
+      createUser: async () => {
+        createCalls++;
+        await new Promise(resolve => setImmediate(resolve));
+        created = true;
+        return {};
+      },
+    });
+    const provisioning = create(client);
+
+    const users = await Promise.all([
+      provisioning.getOrProvisionUser('user:default/parallel', 'parallel'),
+      provisioning.getOrProvisionUser('user:default/parallel', 'parallel'),
+    ]);
+
+    assert.strictEqual(createCalls, 1);
+    assert.deepStrictEqual(users.map(u => u.user_id), ['parallel', 'parallel']);
+  });
+
+  test('keeps adoption state isolated between instances', async () => {
+    const firstClient = mockClient({
+      getUserInfo: async () => null,
+      getUserByEmail: async () => ({ user_id: 'adopted@acme.it' }),
+    });
+    const first = create(
+      firstClient,
+      mockCatalogClient({ spec: { profile: { email: 'person@acme.it' } } }),
+    );
+    assert.strictEqual(
+      (await first.getOrProvisionUser('user:default/person', 'person')).user_id,
+      'adopted@acme.it',
+    );
+
+    const lookedUp: string[] = [];
+    const secondClient = mockClient({
+      getUserInfo: async (id?: string) => {
+        lookedUp.push(id!);
+        return { user_id: id };
+      },
+    });
+    const second = create(secondClient);
+    assert.strictEqual(
+      (await second.getOrProvisionUser('user:default/person', 'person')).user_id,
+      'person',
+    );
+    assert.deepStrictEqual(lookedUp, ['person']);
   });
 });

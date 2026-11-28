@@ -6,8 +6,7 @@ import {
   BridgeIdentityError,
   BridgeClaims,
   TokenVerifier,
-  bridgeListKeys,
-  getOrProvisionUserFromClaims,
+  getOrProvisionBridgeUser,
   newDefaultVerifier,
   readBridgeConfig,
   type BridgeIdentityOptions,
@@ -24,8 +23,8 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
     client,
     logger,
     userIdDomain,
-    provisioningEnabled,
     provisioningDefaults,
+    userProvisioning,
     allowUnlimitedBudget,
     teamRequired,
     keyValidationConfig,
@@ -95,14 +94,8 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
     router.get('/bridge/keys', async (req: Request, res: Response) => {
       try {
         const claims = await requireClaims(req);
-        const keys = await bridgeListKeys(
-          client,
-          claims,
-          provisioningEnabled,
-          provisioningDefaults,
-          logger,
-          bridgeIdentity,
-        );
+        const user = await getOrProvisionBridgeUser(userProvisioning, claims, bridgeIdentity);
+        const keys = await client.listKeys(user.user_id);
         res.json(keys);
       } catch (error: unknown) {
         handleBridgeError(error, res);
@@ -136,14 +129,7 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
         }
 
         // ── Resolve and provision user from verified claims ──────────────────
-        const userInfo = await getOrProvisionUserFromClaims(
-          client,
-          claims,
-          provisioningEnabled,
-          provisioningDefaults,
-          logger,
-          bridgeIdentity,
-        );
+        const userInfo = await getOrProvisionBridgeUser(userProvisioning, claims, bridgeIdentity);
 
         // ── Create key via unified service ──────────────────────────────────
         const keyCreateCtx: KeyCreateContext = {
@@ -171,14 +157,7 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
     router.get('/bridge/user/info', async (req: Request, res: Response) => {
       try {
         const claims = await requireClaims(req);
-        const user = await getOrProvisionUserFromClaims(
-          client,
-          claims,
-          provisioningEnabled,
-          provisioningDefaults,
-          logger,
-          bridgeIdentity,
-        );
+        const user = await getOrProvisionBridgeUser(userProvisioning, claims, bridgeIdentity);
 
         // Enrich team list with metadata (display names, etc.) in parallel
         const teamIds = user.teams ?? [];
@@ -216,14 +195,7 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
           res.json(models);
           return;
         }
-        const user = await getOrProvisionUserFromClaims(
-          client,
-          claims,
-          provisioningEnabled,
-          provisioningDefaults,
-          logger,
-          bridgeIdentity,
-        );
+        const user = await getOrProvisionBridgeUser(userProvisioning, claims, bridgeIdentity);
         if (!(user.teams ?? []).includes(teamId)) {
           res.status(403).json({ error: 'Access denied: team is not one of your teams', team_id: teamId });
           return;
@@ -250,14 +222,7 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
           res.status(400).json({ error: 'team_id is required' });
           return;
         }
-        const user = await getOrProvisionUserFromClaims(
-          client,
-          claims,
-          provisioningEnabled,
-          provisioningDefaults,
-          logger,
-          bridgeIdentity,
-        );
+        const user = await getOrProvisionBridgeUser(userProvisioning, claims, bridgeIdentity);
         if (!(user.teams ?? []).includes(teamId)) {
           res.status(403).json({ error: 'Access denied: team is not one of your teams', team_id: teamId });
           return;

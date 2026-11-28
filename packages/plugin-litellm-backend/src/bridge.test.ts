@@ -13,9 +13,10 @@ import {
   resolveBridgeUserId,
   readBridgeConfig,
   getOrProvisionUserFromClaims,
+  getOrProvisionBridgeUser,
   bridgeListKeys,
 } from './bridge';
-import { ProvisioningError } from './provisioning';
+import { ProvisioningError, UserProvisioning } from './provisioning';
 
 // ---------------------------------------------------------------------------
 // Minimal mock factories — mirror provisioning.test.ts style.
@@ -204,6 +205,56 @@ describe('getOrProvisionUserFromClaims', () => {
     assert.equal(c.calls.getUserInfo.length, 1);
     assert.equal(c.calls.getUserByEmail.length, 1);
     assert.equal(c.calls.createUser.length, 0); // no provisioning
+  });
+});
+
+describe('getOrProvisionBridgeUser', () => {
+  const claims = {
+    sub: 's1',
+    email: 'alice@example.com',
+    email_verified: true,
+    preferred_username: 'alice@example.com',
+    azp: 'abby-cli',
+  };
+  const create = (client: any) => new UserProvisioning({
+    client,
+    provisioningEnabled: true,
+    provisioningDefaults: defaults,
+    roleConfigs: [],
+    catalogClient: {} as any,
+    auth: {} as any,
+    logger: silentLogger(),
+  });
+
+  test('coalesces concurrent Keycloak provisioning through the shared implementation', async () => {
+    const created = { user_id: 'alice@example.com', user_email: 'alice@example.com' };
+    const c = mockClient({ userInfo: [null, null, created] });
+    const provisioning = create(c);
+
+    const users = await Promise.all([
+      getOrProvisionBridgeUser(provisioning, claims, { userIdDomain: 'example.com' }),
+      getOrProvisionBridgeUser(provisioning, claims, { userIdDomain: 'example.com' }),
+    ]);
+
+    assert.equal(c.calls.createUser.length, 1);
+    assert.deepStrictEqual(users, [created, created]);
+  });
+
+  test('recovers when another replica creates the user first', async () => {
+    const existing = { user_id: 'alice@example.com' };
+    const c = mockClient({
+      userInfo: [null, existing],
+      createUser: async () => { throw new Error('User already exists'); },
+    });
+
+    const user = await getOrProvisionBridgeUser(
+      create(c),
+      claims,
+      { userIdDomain: 'example.com' },
+    );
+
+    assert.strictEqual(user, existing);
+    assert.equal(c.calls.createUser.length, 1);
   });
 });
 

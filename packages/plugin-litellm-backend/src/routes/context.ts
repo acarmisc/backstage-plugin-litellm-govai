@@ -16,6 +16,7 @@ import { TeamBudgetVisibility } from '../teamBudgetVisibility';
 import { OpencodeConfig } from '../opencode';
 import { MemberBreakdownConfig } from '../teamMemberUsage';
 import { LangfuseConfig } from '../langfuse';
+import { UserProvisioning } from '../provisioning';
 
 /**
  * Shared runtime context for all route handlers. Holds config-derived
@@ -41,6 +42,7 @@ export interface RouterContext {
   provisioningEnabled: boolean;
   provisioningDefaults: ProvisioningDefaults;
   roleConfigs: RoleConfig[];
+  userProvisioning: UserProvisioning;
   auditGroup: string | undefined;
   allowUnlimitedBudget: boolean;
   teamRequired: boolean;

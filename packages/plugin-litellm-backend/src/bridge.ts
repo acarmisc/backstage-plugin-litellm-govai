@@ -22,7 +22,12 @@ import {
   UserInfo,
   VirtualKey,
 } from './types';
-import { ProvisioningError, provisionUser, toLiteLLMUserId } from './provisioning';
+import {
+  getOrProvisionExternalUser,
+  toLiteLLMUserId,
+  UserProvisioning,
+  type BackstageUserProfile,
+} from './provisioning';
 
 /** Claims extracted from a verified Keycloak access token. */
 export interface BridgeClaims {
@@ -265,6 +270,29 @@ export function resolveBridgeUserId(
  * preferred_username), and helps recover from cases where the bridge's userId
  * computation and the UI's differ.
  */
+const BRIDGE_MISSING_USER_HINT =
+  'No LiteLLM user for this identity. Log in to Backstage once to be provisioned, or enable litellm.provisioning.enabled.';
+
+function profileFromClaims(claims: BridgeClaims): BackstageUserProfile {
+  return {
+    email: claims.email ?? claims.preferred_username,
+    displayName: claims.name ?? claims.preferred_username,
+  };
+}
+
+/** Keycloak adapter over the same instance-scoped implementation used by Backstage. */
+export function getOrProvisionBridgeUser(
+  provisioning: UserProvisioning,
+  claims: BridgeClaims,
+  identity?: BridgeIdentityOptions,
+): Promise<UserInfo> {
+  return provisioning.getOrProvisionExternalUser(
+    resolveBridgeUserId(claims, identity),
+    profileFromClaims(claims),
+    BRIDGE_MISSING_USER_HINT,
+  );
+}
+
 export async function getOrProvisionUserFromClaims(
   client: LiteLLMClient,
   claims: BridgeClaims,
@@ -273,52 +301,15 @@ export async function getOrProvisionUserFromClaims(
   logger: LoggerService,
   identity?: BridgeIdentityOptions,
 ): Promise<UserInfo> {
-  const userId = resolveBridgeUserId(claims, identity);
-  const existing = await client.getUserInfo(userId);
-  if (existing) return existing;
-
-  // Before provisioning, try to find an existing user by email.
-  // This handles the case where the UI created a user under a different ID
-  // (e.g. bare entity name) but the same email.
-  if (claims.email) {
-    const byEmail = await client.getUserByEmail(claims.email);
-    if (byEmail) {
-      logger.info(
-        `Found existing LiteLLM user ${byEmail.user_id} by email ${claims.email}, reusing for ${userId}`,
-      );
-      return byEmail;
-    }
-  }
-
-  if (!provisioningEnabled) {
-    throw new ProvisioningError(
-      'User not found in LiteLLM',
-      'No LiteLLM user for this identity. Log in to Backstage once to be provisioned, or enable litellm.provisioning.enabled.',
-      false,
-    );
-  }
-
-  const profile = {
-    email: claims.email ?? claims.preferred_username,
-    displayName: claims.name ?? claims.preferred_username,
-  };
-  const created = await provisionUser(
+  return getOrProvisionExternalUser(
     client,
-    userId,
+    resolveBridgeUserId(claims, identity),
+    profileFromClaims(claims),
+    provisioningEnabled,
     provisioningDefaults,
-    profile,
-    undefined,
     logger,
+    BRIDGE_MISSING_USER_HINT,
   );
-  if (!created) {
-    throw new ProvisioningError(
-      'User not found in LiteLLM',
-      'Provisioning attempted but returned no user — check LiteLLM logs',
-      true,
-      500,
-    );
-  }
-  return created;
 }
 
 /** Lists the caller's virtual keys (provisioning the user first if needed). */

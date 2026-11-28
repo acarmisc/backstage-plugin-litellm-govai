@@ -13,8 +13,7 @@ import {
   readRoleConfigs,
   isUserMemberOfGroup,
   ProvisioningError,
-  findLiteLLMUser,
-  effectiveUserId,
+  UserProvisioning,
 } from './provisioning';
 import { TokenVerifier } from './bridge';
 import { parseKeySnippetTabs } from './keySnippets';
@@ -150,12 +149,22 @@ export async function createRouter(options: RouterOptions): Promise<Router> {
     );
   }
 
+  const userProvisioning = new UserProvisioning({
+    client,
+    provisioningEnabled,
+    provisioningDefaults,
+    roleConfigs,
+    catalogClient,
+    auth,
+    logger,
+  });
+
   // LiteLLM user id of a Backstage user: the computed id, or the id of an
   // existing user with the same catalog email.
   const resolveMemberUserId = async (userEntityRef: string): Promise<string> => {
     const computed = toLiteLLMUserId(userEntityRef, userIdDomain);
-    await findLiteLLMUser(client, userEntityRef, computed, catalogClient, auth, logger);
-    return effectiveUserId(computed);
+    const user = await userProvisioning.findBackstageUser(userEntityRef, computed);
+    return user?.user_id ?? computed;
   };
 
   // Build shared RouterContext with config and helpers
@@ -175,6 +184,7 @@ export async function createRouter(options: RouterOptions): Promise<Router> {
     provisioningEnabled,
     provisioningDefaults,
     roleConfigs,
+    userProvisioning,
     auditGroup,
     allowUnlimitedBudget,
     teamRequired,
@@ -191,7 +201,7 @@ export async function createRouter(options: RouterOptions): Promise<Router> {
     // Helper functions - defined inline below this object
     authorizeKeyAction: async (req: Request, keyId: string) => {
       // Express middleware should have populated req.res.locals with user info
-      if (!req.res || !req.res.locals.tokenEntityRef || !req.res.locals.userId) {
+      if (!req.res || !req.res.locals.tokenEntityRef) {
         throw new NotAllowedError('User identity not found in request');
       }
       const tokenEntityRef = req.res.locals.tokenEntityRef as string;
