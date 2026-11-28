@@ -362,6 +362,46 @@ describe('getOrProvisionBridgeUser', () => {
     assert.strictEqual(c.calls.createUser.length, 0);
   });
 
+  test('shared read-back failures retain each adapter status regardless of flight initiator', async () => {
+    for (const first of ['backstage', 'keycloak'] as const) {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const c = mockClient({
+        userInfo: null,
+        createUser: () => gate,
+      });
+      const provisioning = create(c, true, catalogWithEmail('new@example.com'));
+      const backstage = () => provisioning.getOrProvisionUser(
+        'user:default/shared',
+        'shared@example.com',
+      );
+      const keycloak = () => getOrProvisionBridgeUser(
+        provisioning,
+        sharedKeycloakClaims,
+        { userIdDomain: 'example.com' },
+      );
+
+      const firstRequest = first === 'backstage' ? backstage() : keycloak();
+      await new Promise(resolve => setImmediate(resolve));
+      const secondRequest = first === 'backstage' ? keycloak() : backstage();
+      const backstageRequest = first === 'backstage' ? firstRequest : secondRequest;
+      const keycloakRequest = first === 'keycloak' ? firstRequest : secondRequest;
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      release();
+      const [backstageResult, keycloakResult] = await Promise.allSettled([
+        backstageRequest,
+        keycloakRequest,
+      ]);
+
+      assert.strictEqual(c.calls.createUser.length, 1, `${first} should start the only flight`);
+      assert.strictEqual(backstageResult.status, 'rejected');
+      assert.strictEqual(keycloakResult.status, 'rejected');
+      assert.strictEqual((backstageResult.reason as ProvisioningError).status, 404);
+      assert.strictEqual((keycloakResult.reason as ProvisioningError).status, 500);
+    }
+  });
+
   test('rejects an adopted record whose email differs from verified Keycloak claims', async () => {
     const c = mockClient({ userInfo: null });
     c.getUserByEmail = async () => ({

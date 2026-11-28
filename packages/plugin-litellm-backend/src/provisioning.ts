@@ -342,6 +342,35 @@ export class ProvisioningError extends Error {
   }
 }
 
+// Shared flights use internal error kinds so each identity adapter retains its
+// own response semantics even when another adapter started the flight.
+class MissingUserError extends ProvisioningError {}
+class ReadBackError extends ProvisioningError {}
+
+const BACKSTAGE_MISSING_USER_HINT =
+  'Enable litellm.provisioning.enabled in app-config.yaml or create the user manually';
+const READ_BACK_HINT = 'Provisioning attempted but returned no user — check LiteLLM logs';
+
+function throwBackstageError(error: unknown): never {
+  if (error instanceof MissingUserError) {
+    throw new ProvisioningError(error.body.error, BACKSTAGE_MISSING_USER_HINT, false, 404);
+  }
+  if (error instanceof ReadBackError) {
+    throw new ProvisioningError(error.body.error, READ_BACK_HINT, true, 404);
+  }
+  throw error;
+}
+
+function throwExternalError(error: unknown, missingUserHint: string): never {
+  if (error instanceof MissingUserError) {
+    throw new ProvisioningError(error.body.error, missingUserHint, false, 404);
+  }
+  if (error instanceof ReadBackError) {
+    throw new ProvisioningError(error.body.error, READ_BACK_HINT, true, 500);
+  }
+  throw error;
+}
+
 /** Legacy function-form lookup; router code consumes the returned user ID directly. */
 export function effectiveUserId(userId: string): string {
   return legacyState.adoptedUserIds.get(userId)?.userId ?? userId;
@@ -467,9 +496,6 @@ interface ProvisionRequest {
   loadProfile(): Promise<BackstageUserProfile>;
   resolveDefaults(): Promise<ProvisioningDefaults>;
   backstageEntity: string | undefined;
-  missingUserHint: string;
-  /** Legacy bridge returned 500 when creation succeeded but read-back did not. */
-  readBackFailureStatus?: number;
   logger: LoggerService;
 }
 
@@ -489,8 +515,6 @@ function backstageProvisionRequest(
     userId,
     provisioningEnabled,
     backstageEntity: tokenEntityRef,
-    missingUserHint:
-      'Enable litellm.provisioning.enabled in app-config.yaml or create the user manually',
     logger,
     loadProfile: () =>
       tokenEntityRef
@@ -523,7 +547,6 @@ async function provisionWithState(
     userId,
     provisioningEnabled,
     backstageEntity,
-    missingUserHint,
     logger,
   } = request;
   if (!userId) {
@@ -566,7 +589,7 @@ async function provisionWithState(
     if (byEmail) return byEmail;
 
     if (!provisioningEnabled) {
-      throw new ProvisioningError('User not found in LiteLLM', missingUserHint, false);
+      throw new MissingUserError('User not found in LiteLLM', '', false);
     }
 
     const effectiveDefaults = await request.resolveDefaults();
@@ -580,12 +603,7 @@ async function provisionWithState(
         logger,
       );
       if (!created) {
-        throw new ProvisioningError(
-          'User not found in LiteLLM',
-          'Provisioning attempted but returned no user — check LiteLLM logs',
-          true,
-          request.readBackFailureStatus,
-        );
+        throw new ReadBackError('User not found in LiteLLM', READ_BACK_HINT, true);
       }
       return created;
     } catch (err: unknown) {
@@ -693,25 +711,29 @@ export class UserProvisioning {
     );
   }
 
-  getOrProvisionUser(
+  async getOrProvisionUser(
     tokenEntityRef: string | undefined,
     userId: string | undefined,
   ): Promise<UserInfo> {
     const o = this.options;
-    return provisionWithState(
-      this.state,
-      backstageProvisionRequest(
-        o.client,
-        tokenEntityRef,
-        userId,
-        o.provisioningEnabled,
-        o.provisioningDefaults,
-        o.roleConfigs,
-        o.catalogClient,
-        o.auth,
-        o.logger,
-      ),
-    );
+    try {
+      return await provisionWithState(
+        this.state,
+        backstageProvisionRequest(
+          o.client,
+          tokenEntityRef,
+          userId,
+          o.provisioningEnabled,
+          o.provisioningDefaults,
+          o.roleConfigs,
+          o.catalogClient,
+          o.auth,
+          o.logger,
+        ),
+      );
+    } catch (error) {
+      return throwBackstageError(error);
+    }
   }
 
   async getOrProvisionExternalUser(
@@ -720,18 +742,20 @@ export class UserProvisioning {
     missingUserHint: string,
   ): Promise<UserInfo> {
     const o = this.options;
-    const user = await provisionWithState(this.state, {
-      client: o.client,
-      userId,
-      provisioningEnabled: o.provisioningEnabled,
-      loadProfile: () => Promise.resolve(profile),
-      resolveDefaults: () => Promise.resolve(o.provisioningDefaults),
-      backstageEntity: undefined,
-      missingUserHint,
-      readBackFailureStatus: 500,
-      logger: o.logger,
-    });
-    return validateExternalUser(user, userId, profile, o.provisioningEnabled);
+    try {
+      const user = await provisionWithState(this.state, {
+        client: o.client,
+        userId,
+        provisioningEnabled: o.provisioningEnabled,
+        loadProfile: () => Promise.resolve(profile),
+        resolveDefaults: () => Promise.resolve(o.provisioningDefaults),
+        backstageEntity: undefined,
+        logger: o.logger,
+      });
+      return validateExternalUser(user, userId, profile, o.provisioningEnabled);
+    } catch (error) {
+      return throwExternalError(error, missingUserHint);
+    }
   }
 }
 
@@ -747,20 +771,24 @@ export async function getOrProvisionUser(
   auth: AuthService,
   logger: LoggerService,
 ): Promise<UserInfo> {
-  return provisionWithState(
-    legacyState,
-    backstageProvisionRequest(
-      client,
-      tokenEntityRef,
-      userId,
-      provisioningEnabled,
-      provisioningDefaults,
-      roleConfigs,
-      catalogClient,
-      auth,
-      logger,
-    ),
-  );
+  try {
+    return await provisionWithState(
+      legacyState,
+      backstageProvisionRequest(
+        client,
+        tokenEntityRef,
+        userId,
+        provisioningEnabled,
+        provisioningDefaults,
+        roleConfigs,
+        catalogClient,
+        auth,
+        logger,
+      ),
+    );
+  } catch (error) {
+    return throwBackstageError(error);
+  }
 }
 
 /** Shared implementation for the legacy Keycloak function form. */
@@ -773,18 +801,20 @@ export async function getOrProvisionExternalUser(
   logger: LoggerService,
   missingUserHint: string,
 ): Promise<UserInfo> {
-  const user = await provisionWithState(legacyState, {
-    client,
-    userId,
-    provisioningEnabled,
-    loadProfile: () => Promise.resolve(profile),
-    resolveDefaults: () => Promise.resolve(provisioningDefaults),
-    backstageEntity: undefined,
-    missingUserHint,
-    readBackFailureStatus: 500,
-    logger,
-  });
-  return validateExternalUser(user, userId, profile, provisioningEnabled);
+  try {
+    const user = await provisionWithState(legacyState, {
+      client,
+      userId,
+      provisioningEnabled,
+      loadProfile: () => Promise.resolve(profile),
+      resolveDefaults: () => Promise.resolve(provisioningDefaults),
+      backstageEntity: undefined,
+      logger,
+    });
+    return validateExternalUser(user, userId, profile, provisioningEnabled);
+  } catch (error) {
+    return throwExternalError(error, missingUserHint);
+  }
 }
 
 /**
