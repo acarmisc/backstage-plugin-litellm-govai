@@ -170,6 +170,41 @@ describe('ProfileCache', () => {
     // Each API instance should have its own cache entry, so fetcher is called twice.
     assert.strictEqual(callCount, 2);
   });
+
+  test('invalidateProfile notifies subscribers until they unsubscribe', () => {
+    const api = makeApi();
+    let notifications = 0;
+    const unsubscribe = cache.subscribe(api, () => { notifications++; });
+
+    cache.invalidateProfile(api);
+    unsubscribe();
+    cache.invalidateProfile(api);
+
+    assert.strictEqual(notifications, 1);
+  });
+
+  test('an invalidated read cannot overwrite its replacement', async () => {
+    const api = makeApi();
+    let resolveOld!: (value: string) => void;
+    let resolveNew!: (value: string) => void;
+    const oldRead = cache.memoize(api, 'profile-keys', () =>
+      new Promise<string>(resolve => { resolveOld = resolve; }),
+    );
+    cache.invalidateProfile(api);
+    const newRead = cache.memoize(api, 'profile-keys', () =>
+      new Promise<string>(resolve => { resolveNew = resolve; }),
+    );
+
+    resolveNew('new');
+    await newRead;
+    resolveOld('old');
+    await oldRead;
+
+    assert.strictEqual(
+      await cache.memoize(api, 'profile-keys', async () => 'unexpected'),
+      'new',
+    );
+  });
 });
 
 describe('ProfileCache.invalidateProfile with the hook\'s real keys', () => {

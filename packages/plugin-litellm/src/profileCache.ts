@@ -36,12 +36,24 @@ interface InflightEntry {
 export class ProfileCache {
   private cache = new WeakMap<LiteLlmApiInterface, Record<string, ProfileCacheEntry>>();
   private inflight = new WeakMap<LiteLlmApiInterface, Record<string, InflightEntry>>();
+  private listeners = new WeakMap<LiteLlmApiInterface, Set<() => void>>();
   private ttlMs: number;
   private clock: Clock;
 
   constructor(ttlMs: number = 30_000, clock: Clock = systemClock) {
     this.ttlMs = ttlMs;
     this.clock = clock;
+  }
+
+  subscribe(api: LiteLlmApiInterface, listener: () => void): () => void {
+    if (!this.listeners.has(api)) this.listeners.set(api, new Set());
+    const listeners = this.listeners.get(api)!;
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  private notify(api: LiteLlmApiInterface): void {
+    for (const listener of this.listeners.get(api) ?? []) listener();
   }
 
   /**
@@ -76,15 +88,18 @@ export class ProfileCache {
     // Errors are not cached, so each retry fetches fresh.
     const promise = fetcher()
       .then(result => {
-        // Cache the successful result.
-        if (!this.cache.has(api)) this.cache.set(api, {});
-        this.cache.get(api)![key] = { result, timestamp: this.clock.now() };
+        // Invalidation may have started a replacement read. Only the current
+        // in-flight promise may populate the cache.
+        if (this.inflight.get(api)?.[key]?.promise === promise) {
+          if (!this.cache.has(api)) this.cache.set(api, {});
+          this.cache.get(api)![key] = { result, timestamp: this.clock.now() };
+        }
         return result;
       })
       .catch(err => {
-        // Don't cache failures; remove the inflight entry so the next call retries.
+        // Don't cache failures or let an old read remove its replacement.
         const inflightEntries = this.inflight.get(api);
-        if (inflightEntries) {
+        if (inflightEntries?.[key]?.promise === promise) {
           delete inflightEntries[key];
         }
         throw err;
@@ -103,6 +118,7 @@ export class ProfileCache {
   invalidate(api: LiteLlmApiInterface): void {
     this.cache.delete(api);
     this.inflight.delete(api);
+    this.notify(api);
   }
 
   /**
@@ -117,6 +133,7 @@ export class ProfileCache {
         if (isProfileKey(k)) delete store[k];
       }
     }
+    this.notify(api);
   }
 }
 

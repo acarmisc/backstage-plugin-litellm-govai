@@ -548,7 +548,12 @@ export const LiteLLMBudgetGauges: FC<LiteLLMBudgetGaugesProps> = ({
   const expandedRegionId = useId();
   const moduleRouteRef = useRouteRef(rootRouteRef);
   const moduleHref = propModuleHref ?? moduleRouteRef?.();
-  const { userInfo: hookUserInfo, teams: hookTeams, keys: hookKeys, loading: profileLoading, error: profileError } = useLiteLLMProfile();
+  const hasSupplied = propUserInfo !== undefined || propTeams !== undefined || propKeys !== undefined;
+  const { userInfo: hookUserInfo, teams: hookTeams, keys: hookKeys, loading: profileLoading, error: profileError } = useLiteLLMProfile({
+    supplied: hasSupplied
+      ? { userInfo: propUserInfo, teams: propTeams, keys: propKeys }
+      : undefined,
+  });
   const [usageLoading, setUsageLoading] = useState(true);
   const [usageError, setUsageError] = useState<string | null>(null);
   const [dailySpend, setDailySpend] = useState<DailySpend[]>([]);
@@ -560,8 +565,8 @@ export const LiteLLMBudgetGauges: FC<LiteLLMBudgetGaugesProps> = ({
   const keys = propKeys !== undefined ? propKeys : hookKeys;
 
   // Combine loading states: if props are provided, only usage matters; otherwise both profile and usage
-  const loading = propUserInfo === undefined ? profileLoading : usageLoading;
-  const error = propUserInfo === undefined ? profileError : usageError;
+  const loading = hasSupplied ? usageLoading : profileLoading;
+  const error = hasSupplied ? usageError : profileError;
 
   const isControlled = expanded !== undefined;
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultExpanded);

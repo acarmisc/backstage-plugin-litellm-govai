@@ -26,6 +26,7 @@ import { ModelsTable } from './ModelsTable';
 import { InsightsTab } from './InsightsTab';
 import { UsersMonitoringTab } from './UsersMonitoringTab';
 import { ApiError, liteLlmApiRef } from '../api';
+import { useLiteLLMProfile } from '../hooks/useLiteLLMProfile';
 import { toLocalDay } from '../dates';
 import {
   litellmTeamCreatePermission,
@@ -172,27 +173,24 @@ export const LiteLLMPage: FC = () => {
   const [memberUsageFailed, setMemberUsageFailed] = useState<Record<string, boolean>>({});
   const [keyUsageFailed, setKeyUsageFailed] = useState<Record<string, boolean>>({});
 
-  const { value: userInfo, loading: userLoading, error: userError } = useAsync(
-    () => api.getUserInfo(),
-    [api],
-  );
-
-  const { value: keys, loading: keysLoading, error: keysError, retry: refreshKeys } = useAsyncRetry(
-    () => api.listKeys(),
-    [api],
-  );
-
-  const { value: allModels, loading: modelsLoading, error: modelsError, retry: refreshModels } = useAsyncRetry(
-    () => api.listModels(),
-    [api],
-  );
-
-  const { value: allTeams, loading: teamsLoading, error: teamsError, retry: refreshTeams } = useAsyncRetry(
-    () => api.getTeams(),
-    [api],
-  );
-
-  const { value: liteLlmConfig } = useAsync(() => api.getConfig(), [api]);
+  const {
+    userInfo,
+    keys,
+    models: allModels,
+    teams: allTeams,
+    config: liteLlmConfig,
+    loading: profileLoading,
+    errors: profileErrors,
+    retry: retryProfile,
+  } = useLiteLLMProfile();
+  const userLoading = profileLoading;
+  const keysLoading = profileLoading;
+  const modelsLoading = profileLoading;
+  const teamsLoading = profileLoading;
+  const userError = profileErrors.userInfo;
+  const keysError = profileErrors.keys;
+  const modelsError = profileErrors.models;
+  const teamsError = profileErrors.teams;
 
   // Teams the caller administers by group ownership (not membership). Only
   // fetched when team management is enabled; failures degrade to an empty list.
@@ -341,14 +339,14 @@ export const LiteLLMPage: FC = () => {
         const response = await api.generateKey(request);
         const alert = toastFor('generateSuccess');
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
         return response;
       } catch (e: any) {
         // The dialog renders this error inline; don't toast it as well.
         throw e;
       }
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   );
 
   const handleUpdateKey = useCallback(
@@ -357,13 +355,13 @@ export const LiteLLMPage: FC = () => {
         await api.updateKey(keyId, request);
         const alert = toastFor('updateSuccess');
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
       } catch (e: any) {
         // The dialog renders this error inline; don't toast it as well.
         throw e;
       }
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   );
 
   const handleBlockKey = useCallback(
@@ -372,13 +370,13 @@ export const LiteLLMPage: FC = () => {
         await api.blockKey(keyId);
         const alert = toastFor('blockSuccess');
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
       } catch (e: any) {
         const alert = toastFor('blockError', e.message);
         if (alert) alertApi.post(alert);
       }
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   );
 
   const handleUnblockKey = useCallback(
@@ -387,13 +385,13 @@ export const LiteLLMPage: FC = () => {
         await api.unblockKey(keyId);
         const alert = toastFor('unblockSuccess');
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
       } catch (e: any) {
         const alert = toastFor('unblockError', e.message);
         if (alert) alertApi.post(alert);
       }
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   );
 
   const handleResetKeySpend = useCallback(
@@ -402,13 +400,13 @@ export const LiteLLMPage: FC = () => {
         await api.resetKeySpend(keyId);
         const alert = toastFor('resetSpendSuccess');
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
       } catch (e: any) {
         // The key dialog renders this error inline; don't toast it as well.
         throw e;
       }
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   );
 
   const handleDeleteKey = useCallback(
@@ -417,19 +415,19 @@ export const LiteLLMPage: FC = () => {
         await api.deleteKey(keyId);
         const alert = toastFor('deleteSuccess');
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
       } catch (e: any) {
         if (e.body?.success && (e.body?.message?.includes('already deleted') || e.body?.message?.includes('never existed'))) {
           const alert = toastFor('deleteAlreadyDeleted');
           if (alert) alertApi.post(alert);
-          refreshKeys();
+
           return;
         }
         const alert = toastFor('deleteError', e.message);
         if (alert) alertApi.post(alert);
       }
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   );
 
   const handlePruneExpiredKeys = useCallback(
@@ -439,14 +437,14 @@ export const LiteLLMPage: FC = () => {
         const kind = result.failed > 0 ? 'prunePartial' : 'pruneSuccess';
         const alert = toastFor(kind);
         if (alert) alertApi.post(alert);
-        refreshKeys();
+
       } catch (e: any) {
         const alert = toastFor('pruneError', e.message);
         if (alert) alertApi.post(alert);
       }
       return { pruned: 0, failed: 0 };
     },
-    [api, refreshKeys, alertApi],
+    [api, alertApi],
   ) as () => Promise<{ pruned: number; failed: number }>;
 
   const isInitialLoading = userLoading && !userInfo;
@@ -607,7 +605,7 @@ export const LiteLLMPage: FC = () => {
             <Alert severity="error">
               Failed to load keys: {(keysError as any).message || 'Unknown error'}
               <Box sx={{ mt: 1 }}>
-                <Button size="small" onClick={refreshKeys}>Retry</Button>
+                <Button size="small" onClick={retryProfile}>Retry</Button>
               </Box>
             </Alert>
           );
@@ -636,7 +634,7 @@ export const LiteLLMPage: FC = () => {
             <Alert severity="error">
               Failed to load teams: {(teamsError as any).message || 'Unknown error'}
               <Box sx={{ mt: 1 }}>
-                <Button size="small" onClick={refreshTeams}>Retry</Button>
+                <Button size="small" onClick={retryProfile}>Retry</Button>
               </Box>
             </Alert>
           );
@@ -692,7 +690,7 @@ export const LiteLLMPage: FC = () => {
             <Alert severity="error">
               Failed to load models: {(modelsError as any).message || 'Unknown error'}
               <Box sx={{ mt: 1 }}>
-                <Button size="small" onClick={refreshModels}>Retry</Button>
+                <Button size="small" onClick={retryProfile}>Retry</Button>
               </Box>
             </Alert>
           );
@@ -732,7 +730,7 @@ export const LiteLLMPage: FC = () => {
         keys={keys ?? []}
         models={allowedModels}
         modelsError={modelsError}
-        onRetryModels={refreshModels}
+        onRetryModels={retryProfile}
         teams={teams ?? []}
         username={userInfo.user_id}
         keyGenerationSettings={liteLlmConfig?.keyGeneration}
@@ -748,7 +746,7 @@ export const LiteLLMPage: FC = () => {
         mode={manageTeam?.mode === 'members' ? 'edit' : (manageTeam?.mode ?? 'create')}
         team={manageTeam?.team}
         allModels={allModels ?? []}
-        config={liteLlmConfig}
+        config={liteLlmConfig ?? undefined}
         membersOnly={manageTeam?.mode === 'members'}
         currentUserId={userInfo?.user_id}
         memberManagerRoles={liteLlmConfig?.teamManagement?.memberManagerRoles}
@@ -778,13 +776,11 @@ export const LiteLLMPage: FC = () => {
                   message: `Team created, but some members could not be added: ${failed.join(', ')}`,
                   severity: 'warning',
                 });
-                refreshTeams();
                 return;
               }
             }
             const alert = toastFor('teamSaveSuccess');
             if (alert) alertApi.post(alert);
-            refreshTeams();
           } catch (e: any) {
             const alert = toastFor('teamSaveError', e.message);
             if (alert) alertApi.post(alert);
@@ -798,7 +794,7 @@ export const LiteLLMPage: FC = () => {
             ...(maxBudgetInTeam ? { maxBudgetInTeam } : {}),
           });
           setManageTeam(s => (s && s.team ? { ...s, team: updated } : s));
-          refreshTeams();
+
         }}
         onRemoveMember={async userEntityRef => {
           if (!manageTeam?.team) return;
@@ -807,7 +803,7 @@ export const LiteLLMPage: FC = () => {
             userEntityRef,
           );
           setManageTeam(s => (s && s.team ? { ...s, team: updated } : s));
-          refreshTeams();
+
         }}
         canManageKnowledgeBases={
           teamMgmtEnabled && objectPermsEnabled && canManageKnowledgeBases
@@ -824,7 +820,6 @@ export const LiteLLMPage: FC = () => {
             setManageTeam(s => (s && s.team ? { ...s, team: updated } : s));
             const alert = toastFor('knowledgeBaseSuccess');
             if (alert) alertApi.post(alert);
-            refreshTeams();
           } catch (e: any) {
             const alert = toastFor('teamSaveError', e.message);
             if (alert) alertApi.post(alert);
@@ -845,7 +840,6 @@ export const LiteLLMPage: FC = () => {
             setManageTeam(s => (s && s.team ? { ...s, team: updated } : s));
             const alert = toastFor('mcpServerSuccess');
             if (alert) alertApi.post(alert);
-            refreshTeams();
           } catch (e: any) {
             const alert = toastFor('teamSaveError', e.message);
             if (alert) alertApi.post(alert);

@@ -177,13 +177,10 @@ describe('LiteLLMBudgetWidget', () => {
       },
     );
 
-    // Wait a moment for any initial API calls
     await waitFor(() => {
-      // With props provided, API should not be called (or called from hook but ignored)
-      // The component uses props when provided, so getUserInfo is called from the hook
-      // but the component's displayData uses the props
       assert.ok(screen.getByText(/Budget Policy/));
     });
+    assert.strictEqual(getUserInfoCalls, 0);
   });
 
   test('compact mode shows only the limits user has', async () => {
