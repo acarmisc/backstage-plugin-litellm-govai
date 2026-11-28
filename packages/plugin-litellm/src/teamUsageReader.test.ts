@@ -98,6 +98,34 @@ describe('team usage reader', () => {
     assert.strictEqual(reader.getState('team-a', oldRange).usage?.total_spend, 10);
   });
 
+  test('reset evicts entries and detaches old in-flight reads', async () => {
+    const requests: Array<ReturnType<typeof deferred<UsageMetrics>>> = [];
+    const reads: TeamUsageReads = {
+      getTeamUsage: () => {
+        const request = deferred<UsageMetrics>();
+        requests.push(request);
+        return request.promise;
+      },
+      getTeamMemberUsage: () => Promise.resolve(memberUsage),
+      getTeamKeyUsage: () => Promise.resolve(keyUsage),
+    };
+    const reader = createTeamUsageReader(reads);
+    const period = range(1, 1);
+
+    const oldLoad = reader.load('team-a', period, false);
+    reader.reset();
+    assert.strictEqual(reader.getState('team-a', period).usageLoading, false);
+    const currentLoad = reader.load('team-a', period, false);
+    assert.strictEqual(requests.length, 2);
+
+    requests[1].resolve(usage(20));
+    await currentLoad;
+    requests[0].resolve(usage(10));
+    await oldLoad;
+
+    assert.strictEqual(reader.getState('team-a', period).usage?.total_spend, 20);
+  });
+
   test('hides refusals but reports other breakdown failures', async () => {
     const reads: TeamUsageReads = {
       getTeamUsage: () => Promise.resolve(usage(1)),

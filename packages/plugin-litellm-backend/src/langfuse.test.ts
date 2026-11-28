@@ -40,9 +40,12 @@ function mockAuth(): any {
   };
 }
 
-function mockCatalog(memberOf: string[] = [], groups: any[] = []): any {
+function mockCatalog(memberOf: string[] = [], groups: any[] = [], onGetEntities: () => void = () => {}): any {
   return {
-    getEntities: async () => ({ items: groups }),
+    getEntities: async () => {
+      onGetEntities();
+      return { items: groups };
+    },
     getEntityByRef: async () => ({
       kind: 'User',
       spec: { profile: {} },
@@ -68,6 +71,7 @@ async function startHarness(opts: {
   config?: Record<string, any>;
   memberOf?: string[];
   groups?: any[];
+  onGetEntities?: () => void;
 }): Promise<Harness> {
   const cfg = mockConfig({
     'litellm.baseUrl': 'http://litellm.local',
@@ -85,7 +89,7 @@ async function startHarness(opts: {
       authorizeConditional: async () => [],
     },
     client: mockClient(),
-    catalogClient: mockCatalog(opts.memberOf ?? [], opts.groups ?? []),
+    catalogClient: mockCatalog(opts.memberOf ?? [], opts.groups ?? [], opts.onGetEntities),
   });
   const app = express();
   app.use(router);
@@ -188,7 +192,8 @@ describe('GET /insights/quality', () => {
   });
 
   test('disabled Langfuse returns {configured:false} without calling upstream', async () => {
-    const h = await startHarness({});
+    let getEntitiesCalls = 0;
+    const h = await startHarness({ onGetEntities: () => { getEntitiesCalls += 1; } });
     harnesses.push(h);
     stubFetchSequence([{ body: {} }]);
     const { status, body } = await req(h.baseUrl, `/insights/quality?${DATES}`, {
@@ -197,6 +202,7 @@ describe('GET /insights/quality', () => {
     assert.strictEqual(status, 200);
     assert.deepStrictEqual(body, { configured: false });
     assert.strictEqual(fetchCalls.length, 0);
+    assert.strictEqual(getEntitiesCalls, 0);
   });
 
   test('missing dates get 400', async () => {

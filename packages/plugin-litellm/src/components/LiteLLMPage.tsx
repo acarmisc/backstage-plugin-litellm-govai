@@ -240,11 +240,12 @@ export const LiteLLMPage: FC = () => {
   }, [api, dateRange]);
 
   const handleDateRangeChange = useCallback((range: DateRange, preset?: DatePreset) => {
+    teamUsageReader.reset();
     setDateRange(range);
     if (preset) {
       setCurrentPreset(preset);
     }
-  }, [setDateRange, setCurrentPreset]);
+  }, [setDateRange, setCurrentPreset, teamUsageReader]);
 
   // Models offered for key generation: when the user has a model restriction, the
   // UNION of their own allowed models and their teams' models (a team-bound key is

@@ -19,6 +19,7 @@ const renderCard = (over: { memberUsageFailed?: boolean }) => {
   const reader: TeamUsageReader = {
     getState: () => state,
     load: () => Promise.resolve(),
+    reset: () => {},
     subscribe: () => () => {},
   };
   return render(

@@ -78,6 +78,7 @@ describe('TeamUsage', () => {
   const reader: TeamUsageReader = {
     getState: () => idleTeamUsageViewState,
     load: () => Promise.resolve(),
+    reset: () => {},
     subscribe: () => () => {},
   };
   const base = {

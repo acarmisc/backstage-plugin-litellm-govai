@@ -29,7 +29,9 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
       const tokenEntityRef = res.locals.tokenEntityRef as string;
       await getProvisionedUser(ctx, res);
       const callerId = res.locals.userId as string;
-      const scope = await resolveMonitoringScope(ctx, tokenEntityRef);
+      const scope = await resolveMonitoringScope(ctx, tokenEntityRef, {
+        managedGroups: userId && userId !== callerId ? 'non-auditor' : 'never',
+      });
       // Server-side scoping: only audit-group members may query other
       // users/teams; group managers may query their group's members; everyone
       // else is forced to their own user_id.
@@ -60,7 +62,7 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
         return;
       }
       const ref = res.locals.tokenEntityRef as string;
-      const scope = await resolveMonitoringScope(ctx, ref);
+      const scope = await resolveMonitoringScope(ctx, ref, { managedGroups: 'non-auditor' });
       if (scope.kind === 'ordinary-user') {
         res.status(403).json({ error: 'Access denied: not a member of the audit group or a group manager' });
         return;
@@ -110,7 +112,7 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
       const tokenEntityRef = res.locals.tokenEntityRef as string;
       await getProvisionedUser(ctx, res);
       const callerId = res.locals.userId as string;
-      const scope = await resolveMonitoringScope(ctx, tokenEntityRef);
+      const scope = await resolveMonitoringScope(ctx, tokenEntityRef, { managedGroups: 'never' });
       if (!isLangfuseConfigured(ctx.langfuseCfg)) {
         res.json({ configured: false });
         return;

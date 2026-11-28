@@ -34,6 +34,7 @@ export interface TeamUsageReads {
 export interface TeamUsageReader {
   getState(teamId: string, range: DateRange): TeamUsageViewState;
   load(teamId: string, range: DateRange, memberBreakdown: boolean): Promise<void>;
+  reset(): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -73,6 +74,11 @@ export function createTeamUsageReader(reads: TeamUsageReads): TeamUsageReader {
       const startDate = toLocalDay(range.start);
       const endDate = toLocalDay(range.end);
       return entries.get(`${teamId}\0${startDate}\0${endDate}`)?.state ?? idleTeamUsageViewState;
+    },
+
+    reset() {
+      entries.clear();
+      emit();
     },
 
     subscribe(listener) {

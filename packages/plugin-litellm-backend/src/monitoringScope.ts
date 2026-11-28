@@ -16,6 +16,7 @@ type MonitoringContext = Pick<
 export async function resolveMonitoringScope(
   ctx: MonitoringContext,
   tokenEntityRef: string,
+  options: { managedGroups?: 'always' | 'non-auditor' | 'never' } = {},
 ): Promise<MonitoringScope> {
   const isAuditor = ctx.auditGroup
     ? await isUserMemberOfGroup(
@@ -26,13 +27,16 @@ export async function resolveMonitoringScope(
         ctx.logger,
       )
     : false;
-  const managed = await getManagedGroups(
-    tokenEntityRef,
-    ctx.catalogClient,
-    ctx.auth,
-    ctx.logger,
-    ctx.userIdDomain,
-  );
+  const managedGroups = options.managedGroups ?? 'always';
+  const managed = managedGroups === 'always' || (managedGroups === 'non-auditor' && !isAuditor)
+    ? await getManagedGroups(
+        tokenEntityRef,
+        ctx.catalogClient,
+        ctx.auth,
+        ctx.logger,
+        ctx.userIdDomain,
+      )
+    : [];
   let kind: MonitoringScope['kind'] = 'ordinary-user';
   if (isAuditor) kind = 'auditor';
   else if (managed.length > 0) kind = 'group-manager';

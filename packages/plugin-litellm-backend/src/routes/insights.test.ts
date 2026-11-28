@@ -39,9 +39,12 @@ function mockAuth(): any {
   };
 }
 
-function mockCatalog(memberOf: string[] = [], groups: any[] = []): any {
+function mockCatalog(memberOf: string[] = [], groups: any[] = [], onGetEntities: () => void = () => {}): any {
   return {
-    getEntities: async () => ({ items: groups }),
+    getEntities: async () => {
+      onGetEntities();
+      return { items: groups };
+    },
     getEntityByRef: async () => ({
       kind: 'User',
       spec: { profile: {} },
@@ -79,6 +82,7 @@ async function startHarness(opts: {
   config?: Record<string, any>;
   memberOf?: string[];
   groups?: any[];
+  onGetEntities?: () => void;
 }): Promise<Harness> {
   const cfg = mockConfig({
     'litellm.baseUrl': 'http://litellm.local',
@@ -97,7 +101,7 @@ async function startHarness(opts: {
       authorizeConditional: async () => [],
     },
     client,
-    catalogClient: mockCatalog(opts.memberOf ?? [], opts.groups ?? []),
+    catalogClient: mockCatalog(opts.memberOf ?? [], opts.groups ?? [], opts.onGetEntities),
   });
   const app = express();
   app.use(router);
@@ -151,6 +155,18 @@ describe('GET /insights/spend-logs', () => {
       authRef: 'user:default/alice',
     });
     assert.strictEqual(status, 400);
+  });
+
+  test('self-only spend logs skip the managed-group catalog lookup', async () => {
+    let getEntitiesCalls = 0;
+    const h = await startHarness({ onGetEntities: () => { getEntitiesCalls += 1; } });
+    harnesses.push(h);
+    const { status } = await req(h.baseUrl, `/insights/spend-logs?${DATES}`, {
+      authRef: 'user:default/alice',
+    });
+    assert.strictEqual(status, 200);
+    assert.strictEqual(h.client.calls.getSpendLogs[0].userId, 'alice');
+    assert.strictEqual(getEntitiesCalls, 0);
   });
 
   test('non-audit caller is scoped to own user_id (query userId/teamId ignored)', async () => {
