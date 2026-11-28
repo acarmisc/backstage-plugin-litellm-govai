@@ -10,6 +10,13 @@ commit/PR that bumps the version in `package.json`. Format follows the
 Earlier history: `git log -- packages/plugin-litellm` or the
  [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
 
+## 0.58.0
+
+### Minor Changes
+
+- refactor: team expansion reads are keyed by team and date range, coalesced per team, and reset on range changes so late responses cannot contaminate the visible range.
+- refactor: page and homepage profile records share cached snapshots with write-driven invalidation. Fully supplied records skip live reads, partial props retain live fallback, and each record loads independently.
+
 ## 0.57.1
 
 ### Patch Changes

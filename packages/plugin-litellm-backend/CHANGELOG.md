@@ -9,6 +9,13 @@ commit/PR that bumps the version in `package.json`. Format follows the
 Earlier history: `git log -- packages/plugin-litellm-backend` or the
 [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
 
+## 0.38.0
+
+### Minor Changes
+
+- refactor: consolidate auditor, group-manager and ordinary-user monitoring scope resolution without changing route contracts. Self-only and auditor reads avoid unnecessary catalog Group lookups.
+- fix(security): Backstage and Keycloak provisioning share instance-scoped, email-validated adoption and single-flight reconciliation. Conflicting identities cannot share cached records, adopted-user state is bounded, and conflict recovery applies to both entry paths.
+
 ## 0.37.3
 
 ### Patch Changes
