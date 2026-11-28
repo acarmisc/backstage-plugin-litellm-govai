@@ -15,7 +15,7 @@ export function managersGroupTransformer(attribute = 'managers') {
     _realm?: string,
   ): Promise<E> => {
     const raw = group.attributes?.[attribute];
-    const managers = (Array.isArray(raw) ? raw : raw ? [raw] : [])
+    const managers = [raw ?? []].flat()
       .flatMap(v => v.split(','))
       .map(v => v.trim().split('@')[0]) // Keycloak usernames are emails; catalog names are the local part
       .filter(Boolean);
