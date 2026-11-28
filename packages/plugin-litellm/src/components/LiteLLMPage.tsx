@@ -25,8 +25,9 @@ import { TeamUsage } from './TeamUsage';
 import { ModelsTable } from './ModelsTable';
 import { InsightsTab } from './InsightsTab';
 import { UsersMonitoringTab } from './UsersMonitoringTab';
-import { ApiError, liteLlmApiRef } from '../api';
+import { liteLlmApiRef } from '../api';
 import { toLocalDay } from '../dates';
+import { createTeamUsageReader } from '../teamUsageReader';
 import {
   litellmTeamCreatePermission,
   litellmTeamManagePermission,
@@ -34,7 +35,7 @@ import {
   litellmTeamKnowledgebaseManagePermission,
   litellmTeamMcpManagePermission,
 } from '@acarmisc/backstage-plugin-litellm-common';
-import { DateRange, GenerateKeyRequest, GenerateKeyResponse, UpdateKeyRequest, UsageMetrics, TeamMemberUsage, TeamKeyUsage, CreateTeamRequest, UpdateTeamRequest, TeamInfo, VirtualKey } from '../types';
+import { DateRange, GenerateKeyRequest, GenerateKeyResponse, UpdateKeyRequest, CreateTeamRequest, UpdateTeamRequest, TeamInfo, VirtualKey } from '../types';
 import { toastFor } from '../feedback';
 import { isTeamMemberManager } from '../teamMemberManager';
 import {
@@ -51,10 +52,6 @@ type PageTab = 'overview' | 'keys' | 'teams' | 'models' | 'insights' | 'users-mo
 const PAGE_TABS: readonly PageTab[] = ['overview', 'keys', 'teams', 'models', 'insights', 'users-monitoring'];
 const isPageTab = (v: string | null): v is PageTab =>
   !!v && (PAGE_TABS as readonly string[]).includes(v);
-
-// 403/404 mean "not allowed" or "feature off": the section is hidden, not reported as an error.
-const isRefusal = (err: unknown): boolean =>
-  err instanceof ApiError && (err.status === 403 || err.status === 404);
 
 function initDateRange(): DateRange {
   let preset = '7d';
@@ -159,18 +156,11 @@ export const LiteLLMPage: FC = () => {
   const [keyToEdit, setKeyToEdit] = useState<VirtualKey | null>(null);
   const keyFormOpen = generateDialogOpen || !!keyToEdit;
 
-  // Team usage cache: teamId -> UsageMetrics
-  const [teamUsageCache, setTeamUsageCache] = useState<Record<string, UsageMetrics | null>>({});
-  const [teamUsageLoading, setTeamUsageLoading] = useState<Record<string, boolean>>({});
-  // Per-member breakdown cache: teamId -> breakdown, or null when not allowed.
-  const [memberUsageCache, setMemberUsageCache] = useState<Record<string, TeamMemberUsage | null>>({});
-  const [memberUsageLoading, setMemberUsageLoading] = useState<Record<string, boolean>>({});
-  // Per-key usage of a team, same access rules: teamId -> keys, or null when not allowed.
-  const [keyUsageCache, setKeyUsageCache] = useState<Record<string, TeamKeyUsage | null>>({});
-  const [keyUsageLoading, setKeyUsageLoading] = useState<Record<string, boolean>>({});
-  // Teams whose breakdown failed for a reason other than refusal (403/404): show a caption.
-  const [memberUsageFailed, setMemberUsageFailed] = useState<Record<string, boolean>>({});
-  const [keyUsageFailed, setKeyUsageFailed] = useState<Record<string, boolean>>({});
+  const teamUsageReader = useMemo(() => createTeamUsageReader({
+    getTeamUsage: (teamId, startDate, endDate) => api.getTeamUsage(teamId, startDate, endDate),
+    getTeamMemberUsage: (teamId, startDate, endDate) => api.getTeamMemberUsage(teamId, startDate, endDate),
+    getTeamKeyUsage: (teamId, startDate, endDate) => api.getTeamKeyUsage(teamId, startDate, endDate),
+  }), [api]);
 
   const { value: userInfo, loading: userLoading, error: userError } = useAsync(
     () => api.getUserInfo(),
@@ -249,70 +239,13 @@ export const LiteLLMPage: FC = () => {
     return api.getUsage(startDate, endDate);
   }, [api, dateRange]);
 
-  // Invalidate team usage cache when date range changes so stale data isn't shown
   const handleDateRangeChange = useCallback((range: DateRange, preset?: DatePreset) => {
+    teamUsageReader.reset();
     setDateRange(range);
     if (preset) {
       setCurrentPreset(preset);
     }
-    setTeamUsageCache({});
-    setTeamUsageLoading({});
-    setMemberUsageCache({});
-    setMemberUsageLoading({});
-    setKeyUsageCache({});
-    setKeyUsageLoading({});
-    setMemberUsageFailed({});
-    setKeyUsageFailed({});
-  }, [setDateRange, setCurrentPreset]);
-
-  // Fetch team usage on demand when a team card is expanded
-  const loadTeamUsage = useCallback(async (teamId: string) => {
-    if (teamUsageCache[teamId] !== undefined || teamUsageLoading[teamId]) return;
-    setTeamUsageLoading(prev => ({ ...prev, [teamId]: true }));
-    try {
-      const startDate = toLocalDay(dateRange.start);
-      const endDate = toLocalDay(dateRange.end);
-      const data = await api.getTeamUsage(teamId, startDate, endDate);
-      setTeamUsageCache(prev => ({ ...prev, [teamId]: data }));
-    } catch {
-      setTeamUsageCache(prev => ({ ...prev, [teamId]: null }));
-    } finally {
-      setTeamUsageLoading(prev => ({ ...prev, [teamId]: false }));
-    }
-  }, [api, dateRange, teamUsageCache, teamUsageLoading]);
-
-  // The breakdown is authorized per team server-side; a refusal hides the section.
-  const loadMemberUsage = useCallback(async (teamId: string) => {
-    if (memberUsageCache[teamId] !== undefined || memberUsageLoading[teamId]) return;
-    setMemberUsageLoading(prev => ({ ...prev, [teamId]: true }));
-    try {
-      const startDate = toLocalDay(dateRange.start);
-      const endDate = toLocalDay(dateRange.end);
-      const data = await api.getTeamMemberUsage(teamId, startDate, endDate);
-      setMemberUsageCache(prev => ({ ...prev, [teamId]: data }));
-    } catch (err) {
-      setMemberUsageCache(prev => ({ ...prev, [teamId]: null }));
-      setMemberUsageFailed(prev => ({ ...prev, [teamId]: !isRefusal(err) }));
-    } finally {
-      setMemberUsageLoading(prev => ({ ...prev, [teamId]: false }));
-    }
-  }, [api, dateRange, memberUsageCache, memberUsageLoading]);
-
-  const loadKeyUsage = useCallback(async (teamId: string) => {
-    if (keyUsageCache[teamId] !== undefined || keyUsageLoading[teamId]) return;
-    setKeyUsageLoading(prev => ({ ...prev, [teamId]: true }));
-    try {
-      const startDate = toLocalDay(dateRange.start);
-      const endDate = toLocalDay(dateRange.end);
-      const data = await api.getTeamKeyUsage(teamId, startDate, endDate);
-      setKeyUsageCache(prev => ({ ...prev, [teamId]: data }));
-    } catch (err) {
-      setKeyUsageCache(prev => ({ ...prev, [teamId]: null }));
-      setKeyUsageFailed(prev => ({ ...prev, [teamId]: !isRefusal(err) }));
-    } finally {
-      setKeyUsageLoading(prev => ({ ...prev, [teamId]: false }));
-    }
-  }, [api, dateRange, keyUsageCache, keyUsageLoading]);
+  }, [setDateRange, setCurrentPreset, teamUsageReader]);
 
   // Models offered for key generation: when the user has a model restriction, the
   // UNION of their own allowed models and their teams' models (a team-bound key is
@@ -654,14 +587,9 @@ export const LiteLLMPage: FC = () => {
           <TeamUsage
             teams={visibleTeams}
             loading={teamsLoading}
-            getTeamUsage={teamId => teamUsageCache[teamId] ?? null}
-            getTeamUsageLoading={teamId => teamUsageLoading[teamId] ?? false}
-            getTeamMemberUsage={teamId => memberUsageCache[teamId] ?? null}
-            getTeamMemberUsageLoading={teamId => memberUsageLoading[teamId] ?? false}
-            getTeamKeyUsage={teamId => keyUsageCache[teamId] ?? null}
-            getTeamKeyUsageLoading={teamId => keyUsageLoading[teamId] ?? false}
-            getTeamMemberUsageFailed={teamId => memberUsageFailed[teamId] ?? false}
-            getTeamKeyUsageFailed={teamId => keyUsageFailed[teamId] ?? false}
+            reader={teamUsageReader}
+            dateRange={dateRange}
+            memberBreakdown={liteLlmConfig?.teamUsage?.memberBreakdown ?? false}
             canManage={teamMgmtEnabled && canManageTeam && !readOnly}
             onEditTeam={t => setManageTeam({ mode: 'edit', team: t })}
             canCreate={teamMgmtEnabled && canCreateTeam && !readOnly}
@@ -675,13 +603,6 @@ export const LiteLLMPage: FC = () => {
             }
             onManageMembers={t => setManageTeam({ mode: 'members', team: t })}
             readOnly={readOnly}
-            onTeamExpand={team => {
-              loadTeamUsage(team.team_id);
-              if (liteLlmConfig?.teamUsage?.memberBreakdown) {
-                loadMemberUsage(team.team_id);
-                loadKeyUsage(team.team_id);
-              }
-            }}
           />
         );
       })()}
