@@ -5,26 +5,35 @@ import assert from 'node:assert';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { TeamUsage } from './TeamUsage';
 import { TeamInfo } from '../types';
+import { idleTeamUsageViewState, TeamUsageReader } from '../teamUsageReader';
 
 afterEach(() => cleanup());
 
 const team: TeamInfo = { team_id: 't1', team_alias: 'abstrid', spend: 0 } as TeamInfo;
 
-const renderCard = (over: { memberUsageFailed?: boolean }) =>
-  render(
+const renderCard = (over: { memberUsageFailed?: boolean }) => {
+  const state = {
+    ...idleTeamUsageViewState,
+    memberUsageFailed: over.memberUsageFailed ?? false,
+  };
+  const reader: TeamUsageReader = {
+    getState: () => state,
+    load: () => Promise.resolve(),
+    reset: () => {},
+    subscribe: () => () => {},
+  };
+  return render(
     <TestTheme>
       <TeamUsage
         teams={[team]}
         loading={false}
-        getTeamUsage={() => null}
-        getTeamUsageLoading={() => false}
-        getTeamMemberUsage={() => null}
-        getTeamMemberUsageFailed={() => over.memberUsageFailed ?? false}
-        getTeamKeyUsage={() => null}
-        getTeamKeyUsageFailed={() => false}
+        reader={reader}
+        dateRange={{ start: new Date('2026-09-01'), end: new Date('2026-10-01') }}
+        memberBreakdown
       />
     </TestTheme>,
   );
+};
 
 describe('TeamUsage per-member breakdown errors', () => {
   test('shows a caption when the breakdown failed for a non-refusal reason', () => {

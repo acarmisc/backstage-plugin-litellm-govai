@@ -3,7 +3,6 @@ import { VirtualKey, ModelInfo, UsageMetrics, UpdateKeyRequest } from '../types'
 import {
   resolveUserId,
   isUserMemberOfGroup,
-  getManagedGroups,
   ProvisioningError,
 } from '../provisioning';
 import {
@@ -23,6 +22,7 @@ import { sendError, sanitizeUpstreamMessage } from '../errors';
 import { findDisallowedModels } from '../services/modelAccess';
 import type { RouterContext } from './context';
 import { getProvisionedUser } from './middleware/withUser';
+import { resolveMonitoringScope } from '../monitoringScope';
 
 
 /**
@@ -52,20 +52,12 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
     try {
       const tokenEntityRef = res.locals.tokenEntityRef as string;
       const userInfo = await getProvisionedUser(ctx, res);
-      const canViewAudit =
-        auditGroup && tokenEntityRef
-          ? await isUserMemberOfGroup(
-              tokenEntityRef,
-              auditGroup,
-              catalogClient,
-              auth,
-              logger,
-            )
-          : false;
-      const managed = tokenEntityRef
-        ? await getManagedGroups(tokenEntityRef, catalogClient, auth, logger, ctx.userIdDomain)
-        : [];
-      res.json({ ...userInfo, can_view_audit: canViewAudit, managed_groups: managed.map(g => g.name) });
+      const scope = await resolveMonitoringScope(ctx, tokenEntityRef);
+      res.json({
+        ...userInfo,
+        can_view_audit: scope.kind === 'auditor',
+        managed_groups: scope.managedGroupNames,
+      });
     } catch (error: unknown) {
       if (error instanceof ProvisioningError) {
         res.status(error.status).json(error.body);

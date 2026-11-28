@@ -28,7 +28,8 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { McpServerInfo, TeamInfo, TeamKeyUsage, TeamMemberUsage, UsageMetrics, VectorStoreInfo } from '../types';
+import { DateRange, McpServerInfo, TeamInfo, TeamKeyUsage, TeamMemberUsage, VectorStoreInfo } from '../types';
+import { TeamUsageReader, useTeamUsageViewState } from '../teamUsageReader';
 import {
   ChartTooltip,
   EmptyState,
@@ -247,36 +248,38 @@ export const TeamKeyUsageTable: FC<{ usage: TeamKeyUsage; filterText?: string }>
 
 interface TeamCardProps {
   team: TeamInfo;
-  usage: UsageMetrics | null;
-  usageLoading: boolean;
-  /** Per-member breakdown; null when unavailable to the caller (the section is hidden). */
-  memberUsage?: TeamMemberUsage | null;
-  memberUsageLoading?: boolean;
-  /** Per-key usage; null when unavailable to the caller (the section is hidden). */
-  keyUsage?: TeamKeyUsage | null;
-  keyUsageLoading?: boolean;
-  memberUsageFailed?: boolean;
-  keyUsageFailed?: boolean;
+  reader: TeamUsageReader;
+  dateRange: DateRange;
+  memberBreakdown: boolean;
   canManage?: boolean;
   onEditTeam?: (team: TeamInfo) => void;
   /** Members-only management (team-role path); hidden when `canManage`. */
   canManageMembers?: boolean;
   onManageMembers?: (team: TeamInfo) => void;
-  onExpand?: (team: TeamInfo) => void;
   vectorStores?: VectorStoreInfo[];
   mcpServers?: McpServerInfo[];
 }
 
-const TeamCard: FC<TeamCardProps> = ({ team, usage, usageLoading, memberUsage, memberUsageLoading, memberUsageFailed, keyUsage, keyUsageLoading, keyUsageFailed, canManage, onEditTeam, canManageMembers, onManageMembers, onExpand, vectorStores, mcpServers }) => {
+const TeamCard: FC<TeamCardProps> = ({ team, reader, dateRange, memberBreakdown, canManage, onEditTeam, canManageMembers, onManageMembers, vectorStores, mcpServers }) => {
   const [expanded, setExpanded] = useState(false);
   const [teamSearch, setTeamSearch] = useState('');
+  const {
+    usage,
+    usageLoading,
+    memberUsage,
+    memberUsageLoading,
+    memberUsageFailed,
+    keyUsage,
+    keyUsageLoading,
+    keyUsageFailed,
+  } = useTeamUsageViewState(reader, team.team_id, dateRange);
   const chart = useChartTheme();
   const searchValue = teamSearch.trim() ? teamSearch : '';
 
   const handleExpandChange = (newExpanded: boolean) => {
     setExpanded(newExpanded);
-    if (newExpanded && onExpand) {
-      onExpand(team);
+    if (newExpanded) {
+      void reader.load(team.team_id, dateRange, memberBreakdown);
     }
   };
 
@@ -641,24 +644,14 @@ const TeamCard: FC<TeamCardProps> = ({ team, usage, usageLoading, memberUsage, m
 interface TeamUsageProps {
   teams: TeamInfo[];
   loading: boolean;
-  getTeamUsage: (teamId: string) => UsageMetrics | null;
-  getTeamUsageLoading: (teamId: string) => boolean;
-  /** Per-member breakdown for a team; null hides the section. */
-  getTeamMemberUsage?: (teamId: string) => TeamMemberUsage | null;
-  getTeamMemberUsageLoading?: (teamId: string) => boolean;
-  /** Per-key usage for a team; null hides the section. */
-  getTeamKeyUsage?: (teamId: string) => TeamKeyUsage | null;
-  getTeamKeyUsageLoading?: (teamId: string) => boolean;
-  /** True when the breakdown failed for a reason other than refusal: shows a caption. */
-  getTeamMemberUsageFailed?: (teamId: string) => boolean;
-  getTeamKeyUsageFailed?: (teamId: string) => boolean;
+  reader: TeamUsageReader;
+  dateRange: DateRange;
+  memberBreakdown: boolean;
   canManage?: boolean;
   onEditTeam?: (team: TeamInfo) => void;
   /** When true (with `onCreateTeam`), a "Create Team" action renders in the section header. */
   canCreate?: boolean;
   onCreateTeam?: () => void;
-  /** Called when a team card is expanded to trigger data loading. */
-  onTeamExpand?: (team: TeamInfo) => void;
   /** Per-team: whether the caller may manage this team's members only. */
   canManageMembers?: (team: TeamInfo) => boolean;
   onManageMembers?: (team: TeamInfo) => void;
@@ -673,19 +666,13 @@ interface TeamUsageProps {
 export const TeamUsage: FC<TeamUsageProps> = ({
   teams,
   loading,
-  getTeamUsage,
-  getTeamUsageLoading,
-  getTeamMemberUsage,
-  getTeamMemberUsageLoading,
-  getTeamKeyUsage,
-  getTeamKeyUsageLoading,
-  getTeamMemberUsageFailed,
-  getTeamKeyUsageFailed,
+  reader,
+  dateRange,
+  memberBreakdown,
   canManage,
   onEditTeam,
   canCreate,
   onCreateTeam,
-  onTeamExpand,
   canManageMembers,
   onManageMembers,
   readOnly,
@@ -748,19 +735,13 @@ export const TeamUsage: FC<TeamUsageProps> = ({
           <TeamCard
             key={team.team_id}
             team={team}
-            usage={getTeamUsage(team.team_id)}
-            usageLoading={getTeamUsageLoading(team.team_id)}
-            memberUsage={getTeamMemberUsage?.(team.team_id) ?? null}
-            memberUsageLoading={getTeamMemberUsageLoading?.(team.team_id) ?? false}
-            keyUsage={getTeamKeyUsage?.(team.team_id) ?? null}
-            keyUsageLoading={getTeamKeyUsageLoading?.(team.team_id) ?? false}
-            memberUsageFailed={getTeamMemberUsageFailed?.(team.team_id) ?? false}
-            keyUsageFailed={getTeamKeyUsageFailed?.(team.team_id) ?? false}
+            reader={reader}
+            dateRange={dateRange}
+            memberBreakdown={memberBreakdown}
             canManage={canManage}
             onEditTeam={onEditTeam}
             canManageMembers={canManageMembers?.(team)}
             onManageMembers={onManageMembers}
-            onExpand={onTeamExpand}
             vectorStores={vectorStores}
             mcpServers={mcpServers}
           />

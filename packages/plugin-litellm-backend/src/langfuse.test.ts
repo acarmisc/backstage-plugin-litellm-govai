@@ -40,8 +40,12 @@ function mockAuth(): any {
   };
 }
 
-function mockCatalog(memberOf: string[] = []): any {
+function mockCatalog(memberOf: string[] = [], groups: any[] = [], onGetEntities: () => void = () => {}): any {
   return {
+    getEntities: async () => {
+      onGetEntities();
+      return { items: groups };
+    },
     getEntityByRef: async () => ({
       kind: 'User',
       spec: { profile: {} },
@@ -66,6 +70,8 @@ interface Harness {
 async function startHarness(opts: {
   config?: Record<string, any>;
   memberOf?: string[];
+  groups?: any[];
+  onGetEntities?: () => void;
 }): Promise<Harness> {
   const cfg = mockConfig({
     'litellm.baseUrl': 'http://litellm.local',
@@ -83,7 +89,7 @@ async function startHarness(opts: {
       authorizeConditional: async () => [],
     },
     client: mockClient(),
-    catalogClient: mockCatalog(opts.memberOf ?? []),
+    catalogClient: mockCatalog(opts.memberOf ?? [], opts.groups ?? [], opts.onGetEntities),
   });
   const app = express();
   app.use(router);
@@ -186,7 +192,8 @@ describe('GET /insights/quality', () => {
   });
 
   test('disabled Langfuse returns {configured:false} without calling upstream', async () => {
-    const h = await startHarness({});
+    let getEntitiesCalls = 0;
+    const h = await startHarness({ onGetEntities: () => { getEntitiesCalls += 1; } });
     harnesses.push(h);
     stubFetchSequence([{ body: {} }]);
     const { status, body } = await req(h.baseUrl, `/insights/quality?${DATES}`, {
@@ -195,6 +202,7 @@ describe('GET /insights/quality', () => {
     assert.strictEqual(status, 200);
     assert.deepStrictEqual(body, { configured: false });
     assert.strictEqual(fetchCalls.length, 0);
+    assert.strictEqual(getEntitiesCalls, 0);
   });
 
   test('missing dates get 400', async () => {
@@ -235,6 +243,24 @@ describe('GET /insights/quality', () => {
       requests: 10,
     });
     assert.deepStrictEqual(body.scores, [{ name: 'helpfulness', avg: 0.8, count: 5 }]);
+  });
+
+  test('group manager remains scoped to own user_id', async () => {
+    const group = {
+      metadata: {
+        name: 'team-a',
+        annotations: { 'govai.litellm/managers': 'user:default/alice' },
+      },
+      relations: [{ type: 'hasMember', targetRef: 'user:default/bob' }],
+    };
+    const h = await startHarness({ config: LANGFUSE_CONFIG, groups: [group] });
+    harnesses.push(h);
+    stubFetchSequence([{ body: OBS_BODY }, { body: SCORES_BODY }]);
+    const { status } = await req(h.baseUrl, `/insights/quality?${DATES}&userId=bob`, {
+      authRef: 'user:default/alice',
+    });
+    assert.strictEqual(status, 200);
+    assert.strictEqual(queryOf(fetchCalls[0].url).filters[0].value, 'alice');
   });
 
   test('audit-group member may pass userId through', async () => {
