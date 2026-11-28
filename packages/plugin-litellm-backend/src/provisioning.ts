@@ -293,26 +293,34 @@ export async function provisionUser(
 }
 
 /**
- * Instance-scoped adoption and single-flight state keyed by LiteLLM user_id.
- * Coalesces concurrent provisioning attempts for the same user so /user/new fires
- * at most once per user across parallel requests. Without this, an
- * authenticated page load that fires /keys, /teams and /usage in
- * parallel triggers three concurrent /user/new calls; LiteLLM's
- * upsert path then creates one default key per call (so the user lands
- * with 3 unexpected keys) and may silently lose user_role.
- *
- * Cache entries are removed once the promise settles, so subsequent
- * requests for a re-deleted user can still trigger fresh provisioning.
+ * Instance-scoped adoption and single-flight state. Adoptions are validated
+ * against the current email, and only matching identities share a flight.
+ * Flights are removed when they settle; adoptions use a small LRU bound.
  */
+interface AdoptedUser {
+  userId: string;
+  email: string;
+}
+
 interface ProvisioningState {
   inFlight: Map<string, Promise<UserInfo>>;
-  adoptedUserIds: Map<string, string>;
+  adoptedUserIds: Map<string, AdoptedUser>;
 }
+
+const MAX_ADOPTED_USERS = 1000;
 
 const createProvisioningState = (): ProvisioningState => ({
   inFlight: new Map(),
   adoptedUserIds: new Map(),
 });
+
+const normalizeEmail = (email: string | undefined): string | undefined => {
+  const normalized = email?.trim().toLowerCase();
+  return normalized || undefined;
+};
+
+const recordEmail = (user: UserInfo): string | undefined =>
+  normalizeEmail(user.user_email ?? user.email);
 
 // Compatibility state for the exported function forms. Router instances use
 // UserProvisioning below so their adoption and single-flight state stay isolated.
@@ -336,24 +344,45 @@ export class ProvisioningError extends Error {
 
 /** Legacy function-form lookup; router code consumes the returned user ID directly. */
 export function effectiveUserId(userId: string): string {
-  return legacyState.adoptedUserIds.get(userId) ?? userId;
+  return legacyState.adoptedUserIds.get(userId)?.userId ?? userId;
 }
 
-/**
- * Looks the user up by the computed id, or by an id previously adopted for it.
- */
-async function getUserByIdOrAdopted(
+/** Returns a cached adoption only when its stored and fetched emails match. */
+async function getAdoptedUser(
   client: LiteLLMClient,
   userId: string,
+  email: string | undefined,
   state: ProvisioningState,
 ): Promise<UserInfo | null> {
+  if (!email) return null;
   const adopted = state.adoptedUserIds.get(userId);
-  if (adopted) {
-    const info = await client.getUserInfo(adopted);
-    if (info) return info;
+  if (!adopted || adopted.email !== email) return null;
+
+  // Refresh recency only for an adoption usable by this identity.
+  state.adoptedUserIds.delete(userId);
+  state.adoptedUserIds.set(userId, adopted);
+  const info = await client.getUserInfo(adopted.userId);
+  if (info && recordEmail(info) === email) return info;
+
+  // A concurrent conflicting adoption may have replaced this entry already.
+  if (state.adoptedUserIds.get(userId) === adopted) {
     state.adoptedUserIds.delete(userId);
   }
-  return client.getUserInfo(userId);
+  return null;
+}
+
+function rememberAdoption(
+  state: ProvisioningState,
+  userId: string,
+  adoptedUserId: string,
+  email: string,
+): void {
+  state.adoptedUserIds.delete(userId);
+  state.adoptedUserIds.set(userId, { userId: adoptedUserId, email });
+  if (state.adoptedUserIds.size > MAX_ADOPTED_USERS) {
+    const oldest = state.adoptedUserIds.keys().next().value;
+    if (oldest) state.adoptedUserIds.delete(oldest);
+  }
 }
 
 /**
@@ -370,14 +399,15 @@ async function adoptUserByEmail(
   logger: LoggerService,
   state: ProvisioningState,
 ): Promise<UserInfo | null> {
-  if (!email) return null;
-  const byEmail = await client.getUserByEmail(email);
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) return null;
+  const byEmail = await client.getUserByEmail(normalizedEmail);
   if (!byEmail?.user_id) return null;
   if (byEmail.user_id !== userId) {
     logger.info(
-      `Found existing LiteLLM user ${byEmail.user_id} by email ${email}, reusing for ${userId}`,
+      `Found existing LiteLLM user ${byEmail.user_id} by email ${normalizedEmail}, reusing for ${userId}`,
     );
-    state.adoptedUserIds.set(userId, byEmail.user_id);
+    rememberAdoption(state, userId, byEmail.user_id, normalizedEmail);
   }
   return byEmail;
 }
@@ -396,11 +426,18 @@ async function findLiteLLMUserWithState(
   logger: LoggerService,
   state: ProvisioningState,
 ): Promise<UserInfo | null> {
-  const existing = await getUserByIdOrAdopted(client, userId, state);
-  if (existing) return existing;
+  // A direct computed-ID match is authoritative and needs no catalog read.
+  const direct = await client.getUserInfo(userId);
+  if (direct) {
+    state.adoptedUserIds.delete(userId);
+    return direct;
+  }
   if (!tokenEntityRef) return null;
   const profile = await resolveUserProfile(tokenEntityRef, catalogClient, auth, logger);
-  return adoptUserByEmail(client, userId, profile.email, logger, state);
+  const email = normalizeEmail(profile.email);
+  const adopted = await getAdoptedUser(client, userId, email, state);
+  if (adopted) return adopted;
+  return adoptUserByEmail(client, userId, email, logger, state);
 }
 
 /** Legacy function-form lookup; new router instances use UserProvisioning. */
@@ -431,6 +468,8 @@ interface ProvisionRequest {
   resolveDefaults(): Promise<ProvisioningDefaults>;
   backstageEntity: string | undefined;
   missingUserHint: string;
+  /** Legacy bridge returned 500 when creation succeeded but read-back did not. */
+  readBackFailureStatus?: number;
   logger: LoggerService;
 }
 
@@ -495,10 +534,26 @@ async function provisionWithState(
     );
   }
 
-  const existing = await getUserByIdOrAdopted(client, userId, state);
-  if (existing) return existing;
+  // Never let an adoption hide a direct computed-ID match.
+  const direct = await client.getUserInfo(userId);
+  if (direct) {
+    state.adoptedUserIds.delete(userId);
+    return direct;
+  }
 
-  const pending = state.inFlight.get(userId);
+  const profile = await request.loadProfile();
+  const email = normalizeEmail(profile.email);
+  const adopted = await getAdoptedUser(client, userId, email, state);
+  if (adopted) return adopted;
+
+  // Missing emails are scoped to the Backstage entity; conflicting emails
+  // must never join each other's provisioning result.
+  const flightKey = JSON.stringify([
+    userId,
+    email ?? null,
+    email ? null : backstageEntity ?? null,
+  ]);
+  const pending = state.inFlight.get(flightKey);
   if (pending) {
     logger.info(
       `LiteLLM provisioning already in flight for ${userId} — joining`,
@@ -507,8 +562,7 @@ async function provisionWithState(
   }
 
   const provisionPromise = (async () => {
-    const profile = await request.loadProfile();
-    const byEmail = await adoptUserByEmail(client, userId, profile.email, logger, state);
+    const byEmail = await adoptUserByEmail(client, userId, email, logger, state);
     if (byEmail) return byEmail;
 
     if (!provisioningEnabled) {
@@ -530,6 +584,7 @@ async function provisionWithState(
           'User not found in LiteLLM',
           'Provisioning attempted but returned no user — check LiteLLM logs',
           true,
+          request.readBackFailureStatus,
         );
       }
       return created;
@@ -548,7 +603,7 @@ async function provisionWithState(
         );
         const refetched =
           (await client.getUserInfo(userId)) ??
-          (await adoptUserByEmail(client, userId, profile.email, logger, state));
+          (await adoptUserByEmail(client, userId, email, logger, state));
         if (refetched) {
           return refetched;
         }
@@ -578,12 +633,35 @@ async function provisionWithState(
     }
   })();
 
-  state.inFlight.set(userId, provisionPromise);
+  state.inFlight.set(flightKey, provisionPromise);
   try {
     return await provisionPromise;
   } finally {
-    state.inFlight.delete(userId);
+    if (state.inFlight.get(flightKey) === provisionPromise) {
+      state.inFlight.delete(flightKey);
+    }
   }
+}
+
+/** Fail closed if an adopted Keycloak record does not match verified claims. */
+function validateExternalUser(
+  user: UserInfo,
+  computedUserId: string,
+  profile: BackstageUserProfile,
+  provisioningEnabled: boolean,
+): UserInfo {
+  if (
+    user.user_id !== computedUserId &&
+    recordEmail(user) !== normalizeEmail(profile.email)
+  ) {
+    throw new ProvisioningError(
+      'LiteLLM user identity mismatch',
+      'The adopted LiteLLM record email does not match the verified Keycloak identity',
+      provisioningEnabled,
+      409,
+    );
+  }
+  return user;
 }
 
 export interface UserProvisioningOptions {
@@ -636,13 +714,13 @@ export class UserProvisioning {
     );
   }
 
-  getOrProvisionExternalUser(
+  async getOrProvisionExternalUser(
     userId: string,
     profile: BackstageUserProfile,
     missingUserHint: string,
   ): Promise<UserInfo> {
     const o = this.options;
-    return provisionWithState(this.state, {
+    const user = await provisionWithState(this.state, {
       client: o.client,
       userId,
       provisioningEnabled: o.provisioningEnabled,
@@ -650,8 +728,10 @@ export class UserProvisioning {
       resolveDefaults: () => Promise.resolve(o.provisioningDefaults),
       backstageEntity: undefined,
       missingUserHint,
+      readBackFailureStatus: 500,
       logger: o.logger,
     });
+    return validateExternalUser(user, userId, profile, o.provisioningEnabled);
   }
 }
 
@@ -693,7 +773,7 @@ export async function getOrProvisionExternalUser(
   logger: LoggerService,
   missingUserHint: string,
 ): Promise<UserInfo> {
-  return provisionWithState(legacyState, {
+  const user = await provisionWithState(legacyState, {
     client,
     userId,
     provisioningEnabled,
@@ -701,8 +781,10 @@ export async function getOrProvisionExternalUser(
     resolveDefaults: () => Promise.resolve(provisioningDefaults),
     backstageEntity: undefined,
     missingUserHint,
+    readBackFailureStatus: 500,
     logger,
   });
+  return validateExternalUser(user, userId, profile, provisioningEnabled);
 }
 
 /**

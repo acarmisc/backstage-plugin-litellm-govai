@@ -179,14 +179,14 @@ export const LiteLLMPage: FC = () => {
     models: allModels,
     teams: allTeams,
     config: liteLlmConfig,
-    loading: profileLoading,
+    loadingFields: profileLoadingFields,
     errors: profileErrors,
     retry: retryProfile,
   } = useLiteLLMProfile();
-  const userLoading = profileLoading;
-  const keysLoading = profileLoading;
-  const modelsLoading = profileLoading;
-  const teamsLoading = profileLoading;
+  const userLoading = profileLoadingFields.userInfo;
+  const keysLoading = profileLoadingFields.keys;
+  const modelsLoading = profileLoadingFields.models;
+  const teamsLoading = profileLoadingFields.teams;
   const userError = profileErrors.userInfo;
   const keysError = profileErrors.keys;
   const modelsError = profileErrors.models;

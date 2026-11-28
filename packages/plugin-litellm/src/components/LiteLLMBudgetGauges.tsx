@@ -548,7 +548,7 @@ export const LiteLLMBudgetGauges: FC<LiteLLMBudgetGaugesProps> = ({
   const expandedRegionId = useId();
   const moduleRouteRef = useRouteRef(rootRouteRef);
   const moduleHref = propModuleHref ?? moduleRouteRef?.();
-  const hasSupplied = propUserInfo !== undefined || propTeams !== undefined || propKeys !== undefined;
+  const hasSupplied = propUserInfo !== undefined && propTeams !== undefined && propKeys !== undefined;
   const { userInfo: hookUserInfo, teams: hookTeams, keys: hookKeys, loading: profileLoading, error: profileError } = useLiteLLMProfile({
     supplied: hasSupplied
       ? { userInfo: propUserInfo, teams: propTeams, keys: propKeys }

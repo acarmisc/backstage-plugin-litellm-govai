@@ -551,6 +551,24 @@ describe('getOrProvisionUser', () => {
     });
   });
 
+  test('keeps Backstage 404 when creation read-back returns null', async () => {
+    const client = mockClient({ getUserInfo: () => Promise.resolve(null) });
+    await assert.rejects(
+      getOrProvisionUser(
+        client,
+        'user:default/read-back',
+        'read-back',
+        true,
+        defaults,
+        [],
+        mockCatalogClient(),
+        mockAuth(),
+        silentLogger(),
+      ),
+      (err: any) => err instanceof ProvisioningError && err.status === 404,
+    );
+  });
+
   test('does not provision when no userId is resolved', async () => {
     const client = mockClient({ getUserInfo: () => Promise.resolve(null) });
 
@@ -639,5 +657,38 @@ describe('UserProvisioning', () => {
       'person',
     );
     assert.deepStrictEqual(lookedUp, ['person']);
+  });
+
+  test('bounds legacy adoptions with LRU eviction', async () => {
+    const limit = 1000;
+    const client = mockClient({
+      getUserByEmail: async (email: string) => ({
+        user_id: `legacy-${email}`,
+        user_email: email,
+      }),
+    });
+    const adopt = (name: string) => getOrProvisionUser(
+      client,
+      `user:default/${name}`,
+      name,
+      false,
+      defaults,
+      [],
+      mockCatalogClient({ spec: { profile: { email: `${name}@acme.it` } } }),
+      mockAuth(),
+      silentLogger(),
+    );
+
+    for (let i = 0; i <= limit; i++) {
+      await adopt(`lru-${i}`);
+    }
+
+    assert.strictEqual(effectiveUserId('lru-0'), 'lru-0');
+    assert.strictEqual(
+      effectiveUserId(`lru-${limit}`),
+      `legacy-lru-${limit}@acme.it`,
+    );
+    await adopt('lru-0');
+    assert.strictEqual(effectiveUserId('lru-0'), 'legacy-lru-0@acme.it');
   });
 });

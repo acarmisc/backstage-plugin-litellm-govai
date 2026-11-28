@@ -206,6 +206,22 @@ describe('getOrProvisionUserFromClaims', () => {
     assert.equal(c.calls.getUserByEmail.length, 1);
     assert.equal(c.calls.createUser.length, 0); // no provisioning
   });
+
+  test('keeps legacy 500 when creation succeeds but read-back returns null', async () => {
+    const c = mockClient({ userInfo: null });
+    await assert.rejects(
+      () => getOrProvisionUserFromClaims(
+        c,
+        claims,
+        true,
+        defaults,
+        silentLogger(),
+        { userIdDomain: 'example.com' },
+      ),
+      (err: unknown) => err instanceof ProvisioningError && err.status === 500,
+    );
+    assert.equal(c.calls.createUser.length, 1);
+  });
 });
 
 describe('getOrProvisionBridgeUser', () => {
@@ -216,15 +232,38 @@ describe('getOrProvisionBridgeUser', () => {
     preferred_username: 'alice@example.com',
     azp: 'abby-cli',
   };
-  const create = (client: any) => new UserProvisioning({
+  const create = (
+    client: any,
+    provisioningEnabled = true,
+    catalogClient: any = {},
+  ) => new UserProvisioning({
     client,
-    provisioningEnabled: true,
+    provisioningEnabled,
     provisioningDefaults: defaults,
     roleConfigs: [],
-    catalogClient: {} as any,
-    auth: {} as any,
+    catalogClient,
+    auth: {
+      getPluginRequestToken: async () => ({ token: 'catalog-token' }),
+      getOwnServiceCredentials: async () => ({}),
+    } as any,
     logger: silentLogger(),
   });
+  const identityClient = (users: any[]) => {
+    const c = mockClient({});
+    c.getUserInfo = async (id?: string) =>
+      users.find(u => u.user_id === id) ?? null;
+    c.getUserByEmail = async (email: string) =>
+      users.find(u => u.user_email?.toLowerCase() === email.toLowerCase()) ?? null;
+    return c;
+  };
+  const catalogWithEmail = (email?: string) => ({
+    getEntityByRef: async () => ({ spec: { profile: email ? { email } : {} } }),
+  });
+  const sharedKeycloakClaims = {
+    ...claims,
+    email: 'new@example.com',
+    preferred_username: 'shared@example.com',
+  };
 
   test('coalesces concurrent Keycloak provisioning through the shared implementation', async () => {
     const created = { user_id: 'alice@example.com', user_email: 'alice@example.com' };
@@ -255,6 +294,89 @@ describe('getOrProvisionBridgeUser', () => {
 
     assert.strictEqual(user, existing);
     assert.equal(c.calls.createUser.length, 1);
+  });
+
+  test('cached Backstage and Keycloak adoptions stay with their normalized emails', async () => {
+    const c = identityClient([
+      { user_id: 'legacy-backstage', user_email: 'old@example.com' },
+      { user_id: 'legacy-keycloak', user_email: 'new@example.com' },
+    ]);
+    const provisioning = create(c, true, catalogWithEmail('OLD@example.com'));
+    const backstage = () => provisioning.getOrProvisionUser(
+      'user:default/shared',
+      'shared@example.com',
+    );
+    const keycloak = () => getOrProvisionBridgeUser(
+      provisioning,
+      sharedKeycloakClaims,
+      { userIdDomain: 'example.com' },
+    );
+
+    assert.strictEqual((await backstage()).user_id, 'legacy-backstage');
+    assert.strictEqual((await keycloak()).user_id, 'legacy-keycloak');
+    assert.strictEqual((await backstage()).user_id, 'legacy-backstage');
+    assert.strictEqual(c.calls.createUser.length, 0);
+  });
+
+  test('a missing Backstage email cannot reuse a cached Keycloak adoption', async () => {
+    const c = identityClient([
+      { user_id: 'legacy-keycloak', user_email: 'new@example.com' },
+    ]);
+    const provisioning = create(c, false, catalogWithEmail());
+    const backstage = () => provisioning.getOrProvisionUser(
+      'user:default/shared',
+      'shared@example.com',
+    );
+
+    await assert.rejects(backstage, ProvisioningError);
+    assert.strictEqual(
+      (await getOrProvisionBridgeUser(
+        provisioning,
+        sharedKeycloakClaims,
+        { userIdDomain: 'example.com' },
+      )).user_id,
+      'legacy-keycloak',
+    );
+    await assert.rejects(backstage, ProvisioningError);
+    assert.strictEqual(c.calls.createUser.length, 0);
+  });
+
+  test('concurrent conflicting Backstage and Keycloak profiles do not share a flight', async () => {
+    const c = identityClient([
+      { user_id: 'legacy-backstage', user_email: 'old@example.com' },
+      { user_id: 'legacy-keycloak', user_email: 'new@example.com' },
+    ]);
+    const provisioning = create(c, true, catalogWithEmail('old@example.com'));
+
+    const [backstage, keycloak] = await Promise.all([
+      provisioning.getOrProvisionUser('user:default/shared', 'shared@example.com'),
+      getOrProvisionBridgeUser(
+        provisioning,
+        sharedKeycloakClaims,
+        { userIdDomain: 'example.com' },
+      ),
+    ]);
+
+    assert.strictEqual(backstage.user_id, 'legacy-backstage');
+    assert.strictEqual(keycloak.user_id, 'legacy-keycloak');
+    assert.strictEqual(c.calls.createUser.length, 0);
+  });
+
+  test('rejects an adopted record whose email differs from verified Keycloak claims', async () => {
+    const c = mockClient({ userInfo: null });
+    c.getUserByEmail = async () => ({
+      user_id: 'someone-else',
+      user_email: 'other@example.com',
+    });
+
+    await assert.rejects(
+      () => getOrProvisionBridgeUser(
+        create(c),
+        claims,
+        { userIdDomain: 'example.com' },
+      ),
+      (err: unknown) => err instanceof ProvisioningError && err.status === 409,
+    );
   });
 });
 

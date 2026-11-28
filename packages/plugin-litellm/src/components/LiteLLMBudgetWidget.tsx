@@ -298,7 +298,7 @@ export const LiteLLMBudgetWidget: FC<LiteLLMBudgetWidgetProps> = ({
   teams: propTeams,
   keys: propKeys,
 }) => {
-  const hasSupplied = propUserInfo !== undefined || propTeams !== undefined || propKeys !== undefined;
+  const hasSupplied = propUserInfo !== undefined && propTeams !== undefined && propKeys !== undefined;
   const { userInfo: hookUserInfo, teams: hookTeams, keys: hookKeys, loading, error } = useLiteLLMProfile({
     supplied: hasSupplied
       ? { userInfo: propUserInfo, teams: propTeams, keys: propKeys }

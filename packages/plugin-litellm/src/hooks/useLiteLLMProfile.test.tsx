@@ -1,4 +1,4 @@
-import '../testing/setupDom';
+import { deferred } from '../testing/setupDom';
 import { ReactNode } from 'react';
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert';
@@ -53,6 +53,21 @@ describe('useLiteLLMProfile', () => {
     act(() => profile.cache.invalidateProfile(profile.api));
 
     await waitFor(() => assert.strictEqual(keyReads, 2));
+  });
+
+  test('userInfo settles while a deferred models read is still loading', async () => {
+    const models = deferred<any[]>();
+    const profile = renderProfile({ listModels: () => models.promise });
+
+    await waitFor(() => {
+      assert.strictEqual(profile.result.current.userInfo?.user_id, 'alice');
+      assert.strictEqual(profile.result.current.loadingFields.userInfo, false);
+    });
+    assert.strictEqual(profile.result.current.loadingFields.models, true);
+    assert.strictEqual(profile.result.current.loading, true);
+
+    models.resolve([]);
+    await waitFor(() => assert.strictEqual(profile.result.current.loading, false));
   });
 
   test('one failed record does not discard the rest of the snapshot', async () => {

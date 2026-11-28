@@ -16,6 +16,7 @@ type ProfileField = keyof ProfileData;
 
 export interface LiteLLMProfileResult extends ProfileData {
   loading: boolean;
+  loadingFields: Record<ProfileField, boolean>;
   error: string | null;
   errors: Partial<Record<ProfileField, Error>>;
   retry: () => void;
@@ -27,12 +28,22 @@ export interface UseLiteLLMProfileOptions {
   supplied?: Partial<ProfileData>;
 }
 
+const PROFILE_FIELDS: ProfileField[] = ['userInfo', 'teams', 'keys', 'models', 'config'];
+
 const emptyProfile = (): ProfileData => ({
   userInfo: null,
   teams: [],
   keys: [],
   models: [],
   config: null,
+});
+
+const fieldLoading = (loading: boolean): Record<ProfileField, boolean> => ({
+  userInfo: loading,
+  teams: loading,
+  keys: loading,
+  models: loading,
+  config: loading,
 });
 
 /** Live and supplied profile records share one snapshot interface. */
@@ -44,14 +55,14 @@ export function useLiteLLMProfile(
   const hasSupplied = supplied !== undefined;
   const api = useApi(liteLlmApiRef);
   const [data, setData] = useState<ProfileData>(emptyProfile);
-  const [loading, setLoading] = useState(!hasSupplied);
+  const [loadingFields, setLoadingFields] = useState(() => fieldLoading(!hasSupplied));
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<ProfileField, Error>>>({});
   const requestIdRef = useRef(0);
 
-  const fetchProfile = useCallback(async () => {
+  const fetchProfile = useCallback(() => {
     const requestId = ++requestIdRef.current;
-    setLoading(true);
+    setLoadingFields(fieldLoading(true));
     setError(null);
     const requests = [
       cache.memoize(api, 'profile-userInfo', () => api.getUserInfo()),
@@ -60,37 +71,36 @@ export function useLiteLLMProfile(
       cache.memoize(api, 'profile-models', () => api.listModels()),
       cache.memoize(api, 'profile-config', () => api.getConfig()),
     ] as const;
-    const results = await Promise.allSettled(requests);
-    if (requestId !== requestIdRef.current) return;
 
-    const fields: ProfileField[] = ['userInfo', 'teams', 'keys', 'models', 'config'];
-    const nextErrors: Partial<Record<ProfileField, Error>> = {};
-    setData(previous => {
-      const next = { ...previous };
-      results.forEach((result, index) => {
-        const field = fields[index];
-        if (result.status === 'fulfilled') {
-          Object.assign(next, { [field]: result.value });
-        } else {
-          nextErrors[field] = result.reason instanceof Error
-            ? result.reason
-            : new Error(String(result.reason));
-        }
+    requests.forEach((request, index) => {
+      const field = PROFILE_FIELDS[index];
+      void request.then(
+        value => {
+          if (requestId !== requestIdRef.current) return;
+          setData(previous => {
+            const next = { ...previous };
+            Object.assign(next, { [field]: value });
+            return next;
+          });
+          setErrors(previous => {
+            const next = { ...previous };
+            delete next[field];
+            return next;
+          });
+        },
+        reason => {
+          if (requestId !== requestIdRef.current) return;
+          const nextError = reason instanceof Error
+            ? reason
+            : new Error(String(reason));
+          setErrors(previous => ({ ...previous, [field]: nextError }));
+          setError(nextError.message);
+        },
+      ).finally(() => {
+        if (requestId !== requestIdRef.current) return;
+        setLoadingFields(previous => ({ ...previous, [field]: false }));
       });
-      return next;
     });
-    setErrors(nextErrors);
-    const firstError = results.find(result => result.status === 'rejected') as
-      | PromiseRejectedResult
-      | undefined;
-    let nextError: string | null = null;
-    if (firstError) {
-      nextError = firstError.reason instanceof Error
-        ? firstError.reason.message
-        : String(firstError.reason);
-    }
-    setError(nextError);
-    setLoading(false);
   }, [api, cache]);
 
   useEffect(() => {
@@ -111,13 +121,15 @@ export function useLiteLLMProfile(
       models: supplied.models ?? [],
       config: supplied.config ?? null,
       loading: false,
+      loadingFields: fieldLoading(false),
       error: null,
       errors: {},
       retry,
     };
   }
 
-  return { ...data, loading, error, errors, retry };
+  const loading = Object.values(loadingFields).some(Boolean);
+  return { ...data, loading, loadingFields, error, errors, retry };
 }
 
 /** Invalidate and notify every live snapshot for this API instance. */

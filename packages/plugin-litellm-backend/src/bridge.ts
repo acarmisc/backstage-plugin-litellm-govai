@@ -258,18 +258,6 @@ export function resolveBridgeUserId(
   return toLiteLLMUserId(name, userIdDomain);
 }
 
-/**
- * Ensures a LiteLLM user exists for the verified identity. If the user is
- * missing and provisioning is enabled, creates it from the JWT claims (email +
- * name); if provisioning is disabled, throws a 404 telling the caller to log
- * in to Backstage first (the UI is the primary provisioning entry point).
- *
- * When the computed userId is not found, before provisioning we also search
- * for an existing user by email. This handles the case where a UI user (created
- * with a bare entity name) is accessed via the CLI (which uses email-shaped
- * preferred_username), and helps recover from cases where the bridge's userId
- * computation and the UI's differ.
- */
 const BRIDGE_MISSING_USER_HINT =
   'No LiteLLM user for this identity. Log in to Backstage once to be provisioned, or enable litellm.provisioning.enabled.';
 
@@ -293,6 +281,18 @@ export function getOrProvisionBridgeUser(
   );
 }
 
+/**
+ * Ensures a LiteLLM user exists for the verified identity. If the user is
+ * missing and provisioning is enabled, creates it from the JWT claims (email +
+ * name); if provisioning is disabled, throws a 404 telling the caller to log
+ * in to Backstage first (the UI is the primary provisioning entry point).
+ *
+ * When the computed userId is not found, before provisioning we also search
+ * for an existing user by email. This handles the case where a UI user (created
+ * with a bare entity name) is accessed via the CLI (which uses email-shaped
+ * preferred_username), and helps recover from cases where the bridge's userId
+ * computation and the UI's differ.
+ */
 export async function getOrProvisionUserFromClaims(
   client: LiteLLMClient,
   claims: BridgeClaims,
