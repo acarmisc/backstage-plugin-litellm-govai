@@ -7,6 +7,7 @@ import {
   readProvisioningDefaults,
   ProvisioningError,
   getOrProvisionUser,
+  UserProvisioning,
   effectiveUserId,
   provisionUser,
 } from './provisioning';
@@ -550,6 +551,24 @@ describe('getOrProvisionUser', () => {
     });
   });
 
+  test('keeps Backstage 404 when creation read-back returns null', async () => {
+    const client = mockClient({ getUserInfo: () => Promise.resolve(null) });
+    await assert.rejects(
+      getOrProvisionUser(
+        client,
+        'user:default/read-back',
+        'read-back',
+        true,
+        defaults,
+        [],
+        mockCatalogClient(),
+        mockAuth(),
+        silentLogger(),
+      ),
+      (err: any) => err instanceof ProvisioningError && err.status === 404,
+    );
+  });
+
   test('does not provision when no userId is resolved', async () => {
     const client = mockClient({ getUserInfo: () => Promise.resolve(null) });
 
@@ -572,5 +591,104 @@ describe('getOrProvisionUser', () => {
         return true;
       },
     );
+  });
+});
+
+describe('UserProvisioning', () => {
+  const defaults: any = { maxBudget: 10, budgetDuration: '30d', models: [], teams: [], metadata: {} };
+  const create = (client: any, catalogClient = mockCatalogClient()) =>
+    new UserProvisioning({
+      client,
+      provisioningEnabled: true,
+      provisioningDefaults: defaults,
+      roleConfigs: [],
+      catalogClient,
+      auth: mockAuth(),
+      logger: silentLogger(),
+    });
+
+  test('coalesces concurrent Backstage provisioning within an instance', async () => {
+    let created = false;
+    let createCalls = 0;
+    const client = mockClient({
+      getUserInfo: async () => (created ? { user_id: 'parallel' } : null),
+      createUser: async () => {
+        createCalls++;
+        await new Promise(resolve => setImmediate(resolve));
+        created = true;
+        return {};
+      },
+    });
+    const provisioning = create(client);
+
+    const users = await Promise.all([
+      provisioning.getOrProvisionUser('user:default/parallel', 'parallel'),
+      provisioning.getOrProvisionUser('user:default/parallel', 'parallel'),
+    ]);
+
+    assert.strictEqual(createCalls, 1);
+    assert.deepStrictEqual(users.map(u => u.user_id), ['parallel', 'parallel']);
+  });
+
+  test('keeps adoption state isolated between instances', async () => {
+    const firstClient = mockClient({
+      getUserInfo: async () => null,
+      getUserByEmail: async () => ({ user_id: 'adopted@acme.it' }),
+    });
+    const first = create(
+      firstClient,
+      mockCatalogClient({ spec: { profile: { email: 'person@acme.it' } } }),
+    );
+    assert.strictEqual(
+      (await first.getOrProvisionUser('user:default/person', 'person')).user_id,
+      'adopted@acme.it',
+    );
+
+    const lookedUp: string[] = [];
+    const secondClient = mockClient({
+      getUserInfo: async (id?: string) => {
+        lookedUp.push(id!);
+        return { user_id: id };
+      },
+    });
+    const second = create(secondClient);
+    assert.strictEqual(
+      (await second.getOrProvisionUser('user:default/person', 'person')).user_id,
+      'person',
+    );
+    assert.deepStrictEqual(lookedUp, ['person']);
+  });
+
+  test('bounds legacy adoptions with LRU eviction', async () => {
+    const limit = 1000;
+    const client = mockClient({
+      getUserByEmail: async (email: string) => ({
+        user_id: `legacy-${email}`,
+        user_email: email,
+      }),
+    });
+    const adopt = (name: string) => getOrProvisionUser(
+      client,
+      `user:default/${name}`,
+      name,
+      false,
+      defaults,
+      [],
+      mockCatalogClient({ spec: { profile: { email: `${name}@acme.it` } } }),
+      mockAuth(),
+      silentLogger(),
+    );
+
+    for (let i = 0; i <= limit; i++) {
+      await adopt(`lru-${i}`);
+    }
+
+    assert.strictEqual(effectiveUserId('lru-0'), 'lru-0');
+    assert.strictEqual(
+      effectiveUserId(`lru-${limit}`),
+      `legacy-lru-${limit}@acme.it`,
+    );
+    await adopt('lru-0');
+    assert.strictEqual(effectiveUserId('lru-0'), 'legacy-lru-0@acme.it');
   });
 });

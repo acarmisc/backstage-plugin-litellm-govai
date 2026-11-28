@@ -27,8 +27,8 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
       }
 
       const tokenEntityRef = res.locals.tokenEntityRef as string;
-      await getProvisionedUser(ctx, res);
-      const callerId = res.locals.userId as string;
+      const userInfo = await getProvisionedUser(ctx, res);
+      const callerId = userInfo.user_id;
       const scope = await resolveMonitoringScope(ctx, tokenEntityRef, {
         managedGroups: userId && userId !== callerId ? 'non-auditor' : 'never',
       });
@@ -110,8 +110,8 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
       }
 
       const tokenEntityRef = res.locals.tokenEntityRef as string;
-      await getProvisionedUser(ctx, res);
-      const callerId = res.locals.userId as string;
+      const userInfo = await getProvisionedUser(ctx, res);
+      const callerId = userInfo.user_id;
       const scope = await resolveMonitoringScope(ctx, tokenEntityRef, { managedGroups: 'never' });
       if (!isLangfuseConfigured(ctx.langfuseCfg)) {
         res.json({ configured: false });

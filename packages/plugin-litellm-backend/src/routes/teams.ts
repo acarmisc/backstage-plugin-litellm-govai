@@ -2,8 +2,6 @@ import { Router, Request, Response } from 'express';
 import { TeamInfo } from '../types';
 import {
   toLiteLLMUserId,
-  getOrProvisionUser,
-  effectiveUserId,
   ProvisioningError,
   isUserMemberOfGroup,
 } from '../provisioning';
@@ -29,9 +27,9 @@ export function registerTeamsRoutes(router: Router, ctx: RouterContext): void {
     permissions,
     logger,
     userIdDomain,
-    provisioningEnabled,
     provisioningDefaults,
     roleConfigs,
+    userProvisioning,
     teamAdminCfg,
     requireTeamMgmt,
     sendTeamError,
@@ -393,18 +391,13 @@ export function registerTeamsRoutes(router: Router, ctx: RouterContext): void {
 
       // (b) the member must exist in LiteLLM — provision on the spot if enabled
       const computedUserId = toLiteLLMUserId(userEntityRef, userIdDomain);
+      let litellmUserId: string;
       try {
-        await getOrProvisionUser(
-          client,
+        const member = await userProvisioning.getOrProvisionUser(
           userEntityRef,
           computedUserId,
-          provisioningEnabled,
-          provisioningDefaults,
-          roleConfigs,
-          catalogClient,
-          auth,
-          logger,
         );
+        litellmUserId = member.user_id;
       } catch (err: unknown) {
         if (err instanceof ProvisioningError) {
           res.status(err.status).json(err.body);
@@ -413,8 +406,6 @@ export function registerTeamsRoutes(router: Router, ctx: RouterContext): void {
         throw err;
       }
 
-      // The member may exist under a different id, found by email.
-      const litellmUserId = effectiveUserId(computedUserId);
       try {
         await client.teamMemberAdd({
           team_id: teamId,

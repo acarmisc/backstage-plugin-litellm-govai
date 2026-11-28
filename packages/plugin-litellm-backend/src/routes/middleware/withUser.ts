@@ -2,17 +2,15 @@ import { Request, Response, NextFunction } from 'express';
 import {
   toLiteLLMUserId,
   resolveUserId,
-  getOrProvisionUser,
-  effectiveUserId,
 } from '../../provisioning';
 import { UserInfo } from '../../types';
 import type { RouterContext } from '../context';
 
 /**
- * Express middleware that resolves a Backstage user principal to a LiteLLM user ID.
- * Stores both `tokenEntityRef` and `userId` in res.locals for downstream handlers.
+ * Express middleware that resolves a Backstage user principal and stores its
+ * entity ref in res.locals for downstream handlers.
  *
- * Returns 401 if the request lacks a valid Backstage user credential.
+ * Returns 401 when the request lacks a valid Backstage user credential.
  */
 export function createRequireUser(ctx: RouterContext) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -23,7 +21,6 @@ export function createRequireUser(ctx: RouterContext) {
         return;
       }
       res.locals.tokenEntityRef = tokenEntityRef;
-      res.locals.userId = toLiteLLMUserId(tokenEntityRef, ctx.userIdDomain);
       next();
     } catch (error) {
       res.status(401).json({ error: 'A Backstage user credential is required' });
@@ -32,33 +29,14 @@ export function createRequireUser(ctx: RouterContext) {
 }
 
 /**
- * Helper to fetch and provision a user from res.locals (populated by requireUser middleware).
- * Returns the user info or throws ProvisioningError (which the caller must handle and respond to).
- * Updates `res.locals.userId` to the resolved LiteLLM user id.
- *
- * This deduplicates the repeated pattern:
- *   const userInfo = await getProvisionedUser(...);
- *   if (error instanceof ProvisioningError) { res.status(...).json(...); return; }
+ * Returns the effective LiteLLM user record. Email adoption can make its ID
+ * differ from the ID computed from the Backstage entity ref.
  */
 export async function getProvisionedUser(
   ctx: RouterContext,
   res: Response,
 ): Promise<UserInfo> {
   const tokenEntityRef = res.locals.tokenEntityRef as string;
-  const userId = res.locals.userId as string;
-
-  const userInfo = await getOrProvisionUser(
-    ctx.client,
-    tokenEntityRef,
-    userId,
-    ctx.provisioningEnabled,
-    ctx.provisioningDefaults,
-    ctx.roleConfigs,
-    ctx.catalogClient,
-    ctx.auth,
-    ctx.logger,
-  );
-  // The LiteLLM user may have been found by email under a different id.
-  res.locals.userId = effectiveUserId(userId);
-  return userInfo;
+  const userId = toLiteLLMUserId(tokenEntityRef, ctx.userIdDomain);
+  return ctx.userProvisioning.getOrProvisionUser(tokenEntityRef, userId);
 }

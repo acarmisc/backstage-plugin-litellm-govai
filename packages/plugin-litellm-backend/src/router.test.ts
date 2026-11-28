@@ -3091,7 +3091,6 @@ describe('router POST /teams/:id/members', () => {
           ],
           metadata: { owning_group: 'group:default/admins' },
         }),
-        userInfo: { user_id: 'bob@example.com' },
         teamMemberAdd: async () => ({}),
       }),
     });
@@ -3124,7 +3123,6 @@ describe('router POST /teams/:id/members', () => {
             { user_id: 'alice@example.com', role: 'admin' },
           ],
         }),
-        userInfo: { user_id: 'bob@example.com' },
         teamMemberAdd: async () => ({}),
       }),
     });

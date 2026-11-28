@@ -69,8 +69,8 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
 
   router.get('/keys', async (_req: Request, res: Response) => {
     try {
-      await getProvisionedUser(ctx, res);
-      const userId = res.locals.userId as string;
+      const userInfo = await getProvisionedUser(ctx, res);
+      const userId = userInfo.user_id;
 
       const keys: VirtualKey[] = await client.listKeys(userId);
       res.json(keys);
@@ -92,8 +92,8 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
       }
 
       // Ensure the user is provisioned
-      await getProvisionedUser(ctx, res);
-      const userId = res.locals.userId as string;
+      const userInfo = await getProvisionedUser(ctx, res);
+      const userId = userInfo.user_id;
 
       // Load the caller's keys
       const keys: VirtualKey[] = await client.listKeys(userId);
@@ -527,14 +527,14 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
         return;
       }
 
-      await getProvisionedUser(ctx, res);
+      const userInfo = await getProvisionedUser(ctx, res);
 
       // Always filter by the caller's id: an empty user_id makes LiteLLM
       // return org-wide activity.
       const usage: UsageMetrics = await client.getUsage(
         start_date as string,
         end_date as string,
-        res.locals.userId as string,
+        userInfo.user_id,
       );
       res.json(usage);
     } catch (error: unknown) {

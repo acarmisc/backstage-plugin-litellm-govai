@@ -272,4 +272,29 @@ describe('LiteLLMBudgetGauges', () => {
     const m = screen.getByRole('meter', { name: 'Key budget used: 120%' });
     assert.ok(!m.textContent?.includes('Over cap'), 'ring holds only the number');
   });
+
+  test('partially supplied keys retain live user and team limits', async () => {
+    let userReads = 0;
+    let teamReads = 0;
+    renderWidget(
+      { keys: mockKeys },
+      {
+        getUserInfo: async () => {
+          userReads++;
+          return mockUserInfo;
+        },
+        getTeams: async () => {
+          teamReads++;
+          return [{ ...mockTeams[0], spend: 25, max_budget: 50 }];
+        },
+      },
+    );
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('$50.00 / $100'));
+      assert.ok(screen.getByText('$25.00 / $50.00'));
+    });
+    assert.strictEqual(userReads, 1);
+    assert.strictEqual(teamReads, 1);
+  });
 });

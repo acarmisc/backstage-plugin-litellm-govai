@@ -148,7 +148,7 @@ export function registerTeamUsageRoutes(router: Router, ctx: RouterContext): voi
 
     const tokenEntityRef = res.locals.tokenEntityRef as string;
     const userInfo = await getProvisionedUser(ctx, res);
-    const callerId = res.locals.userId as string;
+    const callerId = userInfo.user_id;
     const isMember = userInfo?.teams?.includes(teamId) ?? false;
 
     let team: TeamInfo;

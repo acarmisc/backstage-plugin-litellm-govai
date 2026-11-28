@@ -13,9 +13,10 @@ import {
   resolveBridgeUserId,
   readBridgeConfig,
   getOrProvisionUserFromClaims,
+  getOrProvisionBridgeUser,
   bridgeListKeys,
 } from './bridge';
-import { ProvisioningError } from './provisioning';
+import { ProvisioningError, UserProvisioning } from './provisioning';
 
 // ---------------------------------------------------------------------------
 // Minimal mock factories — mirror provisioning.test.ts style.
@@ -204,6 +205,218 @@ describe('getOrProvisionUserFromClaims', () => {
     assert.equal(c.calls.getUserInfo.length, 1);
     assert.equal(c.calls.getUserByEmail.length, 1);
     assert.equal(c.calls.createUser.length, 0); // no provisioning
+  });
+
+  test('keeps legacy 500 when creation succeeds but read-back returns null', async () => {
+    const c = mockClient({ userInfo: null });
+    await assert.rejects(
+      () => getOrProvisionUserFromClaims(
+        c,
+        claims,
+        true,
+        defaults,
+        silentLogger(),
+        { userIdDomain: 'example.com' },
+      ),
+      (err: unknown) => err instanceof ProvisioningError && err.status === 500,
+    );
+    assert.equal(c.calls.createUser.length, 1);
+  });
+});
+
+describe('getOrProvisionBridgeUser', () => {
+  const claims = {
+    sub: 's1',
+    email: 'alice@example.com',
+    email_verified: true,
+    preferred_username: 'alice@example.com',
+    azp: 'abby-cli',
+  };
+  const create = (
+    client: any,
+    provisioningEnabled = true,
+    catalogClient: any = {},
+  ) => new UserProvisioning({
+    client,
+    provisioningEnabled,
+    provisioningDefaults: defaults,
+    roleConfigs: [],
+    catalogClient,
+    auth: {
+      getPluginRequestToken: async () => ({ token: 'catalog-token' }),
+      getOwnServiceCredentials: async () => ({}),
+    } as any,
+    logger: silentLogger(),
+  });
+  const identityClient = (users: any[]) => {
+    const c = mockClient({});
+    c.getUserInfo = async (id?: string) =>
+      users.find(u => u.user_id === id) ?? null;
+    c.getUserByEmail = async (email: string) =>
+      users.find(u => u.user_email?.toLowerCase() === email.toLowerCase()) ?? null;
+    return c;
+  };
+  const catalogWithEmail = (email?: string) => ({
+    getEntityByRef: async () => ({ spec: { profile: email ? { email } : {} } }),
+  });
+  const sharedKeycloakClaims = {
+    ...claims,
+    email: 'new@example.com',
+    preferred_username: 'shared@example.com',
+  };
+
+  test('coalesces concurrent Keycloak provisioning through the shared implementation', async () => {
+    const created = { user_id: 'alice@example.com', user_email: 'alice@example.com' };
+    const c = mockClient({ userInfo: [null, null, created] });
+    const provisioning = create(c);
+
+    const users = await Promise.all([
+      getOrProvisionBridgeUser(provisioning, claims, { userIdDomain: 'example.com' }),
+      getOrProvisionBridgeUser(provisioning, claims, { userIdDomain: 'example.com' }),
+    ]);
+
+    assert.equal(c.calls.createUser.length, 1);
+    assert.deepStrictEqual(users, [created, created]);
+  });
+
+  test('recovers when another replica creates the user first', async () => {
+    const existing = { user_id: 'alice@example.com' };
+    const c = mockClient({
+      userInfo: [null, existing],
+      createUser: async () => { throw new Error('User already exists'); },
+    });
+
+    const user = await getOrProvisionBridgeUser(
+      create(c),
+      claims,
+      { userIdDomain: 'example.com' },
+    );
+
+    assert.strictEqual(user, existing);
+    assert.equal(c.calls.createUser.length, 1);
+  });
+
+  test('cached Backstage and Keycloak adoptions stay with their normalized emails', async () => {
+    const c = identityClient([
+      { user_id: 'legacy-backstage', user_email: 'old@example.com' },
+      { user_id: 'legacy-keycloak', user_email: 'new@example.com' },
+    ]);
+    const provisioning = create(c, true, catalogWithEmail('OLD@example.com'));
+    const backstage = () => provisioning.getOrProvisionUser(
+      'user:default/shared',
+      'shared@example.com',
+    );
+    const keycloak = () => getOrProvisionBridgeUser(
+      provisioning,
+      sharedKeycloakClaims,
+      { userIdDomain: 'example.com' },
+    );
+
+    assert.strictEqual((await backstage()).user_id, 'legacy-backstage');
+    assert.strictEqual((await keycloak()).user_id, 'legacy-keycloak');
+    assert.strictEqual((await backstage()).user_id, 'legacy-backstage');
+    assert.strictEqual(c.calls.createUser.length, 0);
+  });
+
+  test('a missing Backstage email cannot reuse a cached Keycloak adoption', async () => {
+    const c = identityClient([
+      { user_id: 'legacy-keycloak', user_email: 'new@example.com' },
+    ]);
+    const provisioning = create(c, false, catalogWithEmail());
+    const backstage = () => provisioning.getOrProvisionUser(
+      'user:default/shared',
+      'shared@example.com',
+    );
+
+    await assert.rejects(backstage, ProvisioningError);
+    assert.strictEqual(
+      (await getOrProvisionBridgeUser(
+        provisioning,
+        sharedKeycloakClaims,
+        { userIdDomain: 'example.com' },
+      )).user_id,
+      'legacy-keycloak',
+    );
+    await assert.rejects(backstage, ProvisioningError);
+    assert.strictEqual(c.calls.createUser.length, 0);
+  });
+
+  test('concurrent conflicting Backstage and Keycloak profiles do not share a flight', async () => {
+    const c = identityClient([
+      { user_id: 'legacy-backstage', user_email: 'old@example.com' },
+      { user_id: 'legacy-keycloak', user_email: 'new@example.com' },
+    ]);
+    const provisioning = create(c, true, catalogWithEmail('old@example.com'));
+
+    const [backstage, keycloak] = await Promise.all([
+      provisioning.getOrProvisionUser('user:default/shared', 'shared@example.com'),
+      getOrProvisionBridgeUser(
+        provisioning,
+        sharedKeycloakClaims,
+        { userIdDomain: 'example.com' },
+      ),
+    ]);
+
+    assert.strictEqual(backstage.user_id, 'legacy-backstage');
+    assert.strictEqual(keycloak.user_id, 'legacy-keycloak');
+    assert.strictEqual(c.calls.createUser.length, 0);
+  });
+
+  test('shared read-back failures retain each adapter status regardless of flight initiator', async () => {
+    for (const first of ['backstage', 'keycloak'] as const) {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const c = mockClient({
+        userInfo: null,
+        createUser: () => gate,
+      });
+      const provisioning = create(c, true, catalogWithEmail('new@example.com'));
+      const backstage = () => provisioning.getOrProvisionUser(
+        'user:default/shared',
+        'shared@example.com',
+      );
+      const keycloak = () => getOrProvisionBridgeUser(
+        provisioning,
+        sharedKeycloakClaims,
+        { userIdDomain: 'example.com' },
+      );
+
+      const firstRequest = first === 'backstage' ? backstage() : keycloak();
+      await new Promise(resolve => setImmediate(resolve));
+      const secondRequest = first === 'backstage' ? keycloak() : backstage();
+      const backstageRequest = first === 'backstage' ? firstRequest : secondRequest;
+      const keycloakRequest = first === 'keycloak' ? firstRequest : secondRequest;
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      release();
+      const [backstageResult, keycloakResult] = await Promise.allSettled([
+        backstageRequest,
+        keycloakRequest,
+      ]);
+
+      assert.strictEqual(c.calls.createUser.length, 1, `${first} should start the only flight`);
+      assert.strictEqual(backstageResult.status, 'rejected');
+      assert.strictEqual(keycloakResult.status, 'rejected');
+      assert.strictEqual((backstageResult.reason as ProvisioningError).status, 404);
+      assert.strictEqual((keycloakResult.reason as ProvisioningError).status, 500);
+    }
+  });
+
+  test('rejects an adopted record whose email differs from verified Keycloak claims', async () => {
+    const c = mockClient({ userInfo: null });
+    c.getUserByEmail = async () => ({
+      user_id: 'someone-else',
+      user_email: 'other@example.com',
+    });
+
+    await assert.rejects(
+      () => getOrProvisionBridgeUser(
+        create(c),
+        claims,
+        { userIdDomain: 'example.com' },
+      ),
+      (err: unknown) => err instanceof ProvisioningError && err.status === 409,
+    );
   });
 });
 

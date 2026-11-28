@@ -293,18 +293,38 @@ export async function provisionUser(
 }
 
 /**
- * Module-scope single-flight cache keyed by LiteLLM user_id. Coalesces
- * concurrent provisioning attempts for the same user so /user/new fires
- * at most once per user across parallel requests. Without this, an
- * authenticated page load that fires /keys, /teams and /usage in
- * parallel triggers three concurrent /user/new calls; LiteLLM's
- * upsert path then creates one default key per call (so the user lands
- * with 3 unexpected keys) and may silently lose user_role.
- *
- * Cache entries are removed once the promise settles, so subsequent
- * requests for a re-deleted user can still trigger fresh provisioning.
+ * Instance-scoped adoption and single-flight state. Adoptions are validated
+ * against the current email, and only matching identities share a flight.
+ * Flights are removed when they settle; adoptions use a small LRU bound.
  */
-const provisioningInFlight = new Map<string, Promise<UserInfo>>();
+interface AdoptedUser {
+  userId: string;
+  email: string;
+}
+
+interface ProvisioningState {
+  inFlight: Map<string, Promise<UserInfo>>;
+  adoptedUserIds: Map<string, AdoptedUser>;
+}
+
+const MAX_ADOPTED_USERS = 1000;
+
+const createProvisioningState = (): ProvisioningState => ({
+  inFlight: new Map(),
+  adoptedUserIds: new Map(),
+});
+
+const normalizeEmail = (email: string | undefined): string | undefined => {
+  const normalized = email?.trim().toLowerCase();
+  return normalized || undefined;
+};
+
+const recordEmail = (user: UserInfo): string | undefined =>
+  normalizeEmail(user.user_email ?? user.email);
+
+// Compatibility state for the exported function forms. Router instances use
+// UserProvisioning below so their adoption and single-flight state stay isolated.
+const legacyState = createProvisioningState();
 
 export class ProvisioningError extends Error {
   status: number;
@@ -322,36 +342,76 @@ export class ProvisioningError extends Error {
   }
 }
 
-/**
- * Computed user id → id of an existing LiteLLM user adopted by email. Saves
- * the catalog and `/user/list` round-trips on later requests; an entry is
- * dropped when the adopted user disappears.
- */
-const adoptedUserIds = new Map<string, string>();
+// Shared flights use internal error kinds so each identity adapter retains its
+// own response semantics even when another adapter started the flight.
+class MissingUserError extends ProvisioningError {}
+class ReadBackError extends ProvisioningError {}
 
-/**
- * The LiteLLM user id to act on for a computed id: the id of the user adopted
- * by email for it, if any, else the computed id itself. Accurate once
- * getOrProvisionUser or findLiteLLMUser has run for that id.
- */
-export function effectiveUserId(userId: string): string {
-  return adoptedUserIds.get(userId) ?? userId;
+const BACKSTAGE_MISSING_USER_HINT =
+  'Enable litellm.provisioning.enabled in app-config.yaml or create the user manually';
+const READ_BACK_HINT = 'Provisioning attempted but returned no user — check LiteLLM logs';
+
+function throwBackstageError(error: unknown): never {
+  if (error instanceof MissingUserError) {
+    throw new ProvisioningError(error.body.error, BACKSTAGE_MISSING_USER_HINT, false, 404);
+  }
+  if (error instanceof ReadBackError) {
+    throw new ProvisioningError(error.body.error, READ_BACK_HINT, true, 404);
+  }
+  throw error;
 }
 
-/**
- * Looks the user up by the computed id, or by an id previously adopted for it.
- */
-async function getUserByIdOrAdopted(
+function throwExternalError(error: unknown, missingUserHint: string): never {
+  if (error instanceof MissingUserError) {
+    throw new ProvisioningError(error.body.error, missingUserHint, false, 404);
+  }
+  if (error instanceof ReadBackError) {
+    throw new ProvisioningError(error.body.error, READ_BACK_HINT, true, 500);
+  }
+  throw error;
+}
+
+/** Legacy function-form lookup; router code consumes the returned user ID directly. */
+export function effectiveUserId(userId: string): string {
+  return legacyState.adoptedUserIds.get(userId)?.userId ?? userId;
+}
+
+/** Returns a cached adoption only when its stored and fetched emails match. */
+async function getAdoptedUser(
   client: LiteLLMClient,
   userId: string,
+  email: string | undefined,
+  state: ProvisioningState,
 ): Promise<UserInfo | null> {
-  const adopted = adoptedUserIds.get(userId);
-  if (adopted) {
-    const info = await client.getUserInfo(adopted);
-    if (info) return info;
-    adoptedUserIds.delete(userId);
+  if (!email) return null;
+  const adopted = state.adoptedUserIds.get(userId);
+  if (!adopted || adopted.email !== email) return null;
+
+  // Refresh recency only for an adoption usable by this identity.
+  state.adoptedUserIds.delete(userId);
+  state.adoptedUserIds.set(userId, adopted);
+  const info = await client.getUserInfo(adopted.userId);
+  if (info && recordEmail(info) === email) return info;
+
+  // A concurrent conflicting adoption may have replaced this entry already.
+  if (state.adoptedUserIds.get(userId) === adopted) {
+    state.adoptedUserIds.delete(userId);
   }
-  return client.getUserInfo(userId);
+  return null;
+}
+
+function rememberAdoption(
+  state: ProvisioningState,
+  userId: string,
+  adoptedUserId: string,
+  email: string,
+): void {
+  state.adoptedUserIds.delete(userId);
+  state.adoptedUserIds.set(userId, { userId: adoptedUserId, email });
+  if (state.adoptedUserIds.size > MAX_ADOPTED_USERS) {
+    const oldest = state.adoptedUserIds.keys().next().value;
+    if (oldest) state.adoptedUserIds.delete(oldest);
+  }
 }
 
 /**
@@ -366,15 +426,17 @@ async function adoptUserByEmail(
   userId: string,
   email: string | undefined,
   logger: LoggerService,
+  state: ProvisioningState,
 ): Promise<UserInfo | null> {
-  if (!email) return null;
-  const byEmail = await client.getUserByEmail(email);
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) return null;
+  const byEmail = await client.getUserByEmail(normalizedEmail);
   if (!byEmail?.user_id) return null;
   if (byEmail.user_id !== userId) {
     logger.info(
-      `Found existing LiteLLM user ${byEmail.user_id} by email ${email}, reusing for ${userId}`,
+      `Found existing LiteLLM user ${byEmail.user_id} by email ${normalizedEmail}, reusing for ${userId}`,
     );
-    adoptedUserIds.set(userId, byEmail.user_id);
+    rememberAdoption(state, userId, byEmail.user_id, normalizedEmail);
   }
   return byEmail;
 }
@@ -384,6 +446,30 @@ async function adoptUserByEmail(
  * the computed id first, then by the catalog email (see adoptUserByEmail).
  * Returns null when neither matches.
  */
+async function findLiteLLMUserWithState(
+  client: LiteLLMClient,
+  tokenEntityRef: string | undefined,
+  userId: string,
+  catalogClient: CatalogClient,
+  auth: AuthService,
+  logger: LoggerService,
+  state: ProvisioningState,
+): Promise<UserInfo | null> {
+  // A direct computed-ID match is authoritative and needs no catalog read.
+  const direct = await client.getUserInfo(userId);
+  if (direct) {
+    state.adoptedUserIds.delete(userId);
+    return direct;
+  }
+  if (!tokenEntityRef) return null;
+  const profile = await resolveUserProfile(tokenEntityRef, catalogClient, auth, logger);
+  const email = normalizeEmail(profile.email);
+  const adopted = await getAdoptedUser(client, userId, email, state);
+  if (adopted) return adopted;
+  return adoptUserByEmail(client, userId, email, logger, state);
+}
+
+/** Legacy function-form lookup; new router instances use UserProvisioning. */
 export async function findLiteLLMUser(
   client: LiteLLMClient,
   tokenEntityRef: string | undefined,
@@ -392,20 +478,28 @@ export async function findLiteLLMUser(
   auth: AuthService,
   logger: LoggerService,
 ): Promise<UserInfo | null> {
-  const existing = await getUserByIdOrAdopted(client, userId);
-  if (existing) return existing;
-  if (!tokenEntityRef) return null;
-  const profile = await resolveUserProfile(tokenEntityRef, catalogClient, auth, logger);
-  return adoptUserByEmail(client, userId, profile.email, logger);
+  return findLiteLLMUserWithState(
+    client,
+    tokenEntityRef,
+    userId,
+    catalogClient,
+    auth,
+    logger,
+    legacyState,
+  );
 }
 
-/**
- * Ensures the LiteLLM user exists, returning its UserInfo. The user may have
- * been found by email under a different id: see effectiveUserId.
- * When the user is missing and provisioning is enabled, attempts to create it.
- * When provisioning is disabled, throws a ProvisioningError with a clear message.
- */
-export async function getOrProvisionUser(
+interface ProvisionRequest {
+  client: LiteLLMClient;
+  userId: string | undefined;
+  provisioningEnabled: boolean;
+  loadProfile(): Promise<BackstageUserProfile>;
+  resolveDefaults(): Promise<ProvisioningDefaults>;
+  backstageEntity: string | undefined;
+  logger: LoggerService;
+}
+
+function backstageProvisionRequest(
   client: LiteLLMClient,
   tokenEntityRef: string | undefined,
   userId: string | undefined,
@@ -415,7 +509,46 @@ export async function getOrProvisionUser(
   catalogClient: CatalogClient,
   auth: AuthService,
   logger: LoggerService,
+): ProvisionRequest {
+  return {
+    client,
+    userId,
+    provisioningEnabled,
+    backstageEntity: tokenEntityRef,
+    logger,
+    loadProfile: () =>
+      tokenEntityRef
+        ? resolveUserProfile(tokenEntityRef, catalogClient, auth, logger)
+        : Promise.resolve({}),
+    resolveDefaults: async () => {
+      if (!userId) return provisioningDefaults;
+      const matchedRole = await resolveUserRole(
+        tokenEntityRef ?? userId,
+        roleConfigs,
+        catalogClient,
+        auth,
+        logger,
+      );
+      if (!matchedRole) return provisioningDefaults;
+      logger.info(
+        `User ${userId} matched role group ${matchedRole.group} — using role-specific provisioning`,
+      );
+      return applyRoleOverrides(provisioningDefaults, matchedRole);
+    },
+  };
+}
+
+async function provisionWithState(
+  state: ProvisioningState,
+  request: ProvisionRequest,
 ): Promise<UserInfo> {
+  const {
+    client,
+    userId,
+    provisioningEnabled,
+    backstageEntity,
+    logger,
+  } = request;
   if (!userId) {
     throw new ProvisioningError(
       'User not found in LiteLLM',
@@ -424,16 +557,26 @@ export async function getOrProvisionUser(
     );
   }
 
-  const existing = await getUserByIdOrAdopted(client, userId);
-  if (existing) {
-    return existing;
+  // Never let an adoption hide a direct computed-ID match.
+  const direct = await client.getUserInfo(userId);
+  if (direct) {
+    state.adoptedUserIds.delete(userId);
+    return direct;
   }
 
-  // Single-flight: if another request for the same userId is already
-  // resolving or provisioning, await its result instead of starting a new
-  // lookup and /user/new. This collapses the /keys + /teams + /usage
-  // page-load thundering herd into a single LiteLLM round-trip.
-  const pending = provisioningInFlight.get(userId);
+  const profile = await request.loadProfile();
+  const email = normalizeEmail(profile.email);
+  const adopted = await getAdoptedUser(client, userId, email, state);
+  if (adopted) return adopted;
+
+  // Missing emails are scoped to the Backstage entity; conflicting emails
+  // must never join each other's provisioning result.
+  const flightKey = JSON.stringify([
+    userId,
+    email ?? null,
+    email ? null : backstageEntity ?? null,
+  ]);
+  const pending = state.inFlight.get(flightKey);
   if (pending) {
     logger.info(
       `LiteLLM provisioning already in flight for ${userId} — joining`,
@@ -442,53 +585,25 @@ export async function getOrProvisionUser(
   }
 
   const provisionPromise = (async () => {
-    const profile = tokenEntityRef
-      ? await resolveUserProfile(tokenEntityRef, catalogClient, auth, logger)
-      : {};
-
-    const byEmail = await adoptUserByEmail(client, userId, profile.email, logger);
-    if (byEmail) {
-      return byEmail;
-    }
+    const byEmail = await adoptUserByEmail(client, userId, email, logger, state);
+    if (byEmail) return byEmail;
 
     if (!provisioningEnabled) {
-      throw new ProvisioningError(
-        'User not found in LiteLLM',
-        'Enable litellm.provisioning.enabled in app-config.yaml or create the user manually',
-        false,
-      );
+      throw new MissingUserError('User not found in LiteLLM', '', false);
     }
 
-    const matchedRole = await resolveUserRole(
-      tokenEntityRef ?? userId,
-      roleConfigs,
-      catalogClient,
-      auth,
-      logger,
-    );
-    const effectiveDefaults = matchedRole
-      ? applyRoleOverrides(provisioningDefaults, matchedRole)
-      : provisioningDefaults;
-    if (matchedRole) {
-      logger.info(
-        `User ${userId} matched role group ${matchedRole.group} — using role-specific provisioning`,
-      );
-    }
+    const effectiveDefaults = await request.resolveDefaults();
     try {
       const created = await provisionUser(
         client,
         userId,
         effectiveDefaults,
         profile,
-        tokenEntityRef,
+        backstageEntity,
         logger,
       );
       if (!created) {
-        throw new ProvisioningError(
-          'User not found in LiteLLM',
-          'Provisioning attempted but returned no user — check LiteLLM logs',
-          true,
-        );
+        throw new ReadBackError('User not found in LiteLLM', READ_BACK_HINT, true);
       }
       return created;
     } catch (err: unknown) {
@@ -506,7 +621,7 @@ export async function getOrProvisionUser(
         );
         const refetched =
           (await client.getUserInfo(userId)) ??
-          (await adoptUserByEmail(client, userId, profile.email, logger));
+          (await adoptUserByEmail(client, userId, email, logger, state));
         if (refetched) {
           return refetched;
         }
@@ -536,11 +651,169 @@ export async function getOrProvisionUser(
     }
   })();
 
-  provisioningInFlight.set(userId, provisionPromise);
+  state.inFlight.set(flightKey, provisionPromise);
   try {
     return await provisionPromise;
   } finally {
-    provisioningInFlight.delete(userId);
+    if (state.inFlight.get(flightKey) === provisionPromise) {
+      state.inFlight.delete(flightKey);
+    }
+  }
+}
+
+/** Fail closed if an adopted Keycloak record does not match verified claims. */
+function validateExternalUser(
+  user: UserInfo,
+  computedUserId: string,
+  profile: BackstageUserProfile,
+  provisioningEnabled: boolean,
+): UserInfo {
+  if (
+    user.user_id !== computedUserId &&
+    recordEmail(user) !== normalizeEmail(profile.email)
+  ) {
+    throw new ProvisioningError(
+      'LiteLLM user identity mismatch',
+      'The adopted LiteLLM record email does not match the verified Keycloak identity',
+      provisioningEnabled,
+      409,
+    );
+  }
+  return user;
+}
+
+export interface UserProvisioningOptions {
+  client: LiteLLMClient;
+  provisioningEnabled: boolean;
+  provisioningDefaults: ProvisioningDefaults;
+  roleConfigs: RoleConfig[];
+  catalogClient: CatalogClient;
+  auth: AuthService;
+  logger: LoggerService;
+}
+
+/** Instance-scoped identity reconciliation shared by Backstage and Keycloak adapters. */
+export class UserProvisioning {
+  private readonly state = createProvisioningState();
+
+  constructor(private readonly options: UserProvisioningOptions) {}
+
+  findBackstageUser(tokenEntityRef: string, userId: string): Promise<UserInfo | null> {
+    const { client, catalogClient, auth, logger } = this.options;
+    return findLiteLLMUserWithState(
+      client,
+      tokenEntityRef,
+      userId,
+      catalogClient,
+      auth,
+      logger,
+      this.state,
+    );
+  }
+
+  async getOrProvisionUser(
+    tokenEntityRef: string | undefined,
+    userId: string | undefined,
+  ): Promise<UserInfo> {
+    const o = this.options;
+    try {
+      return await provisionWithState(
+        this.state,
+        backstageProvisionRequest(
+          o.client,
+          tokenEntityRef,
+          userId,
+          o.provisioningEnabled,
+          o.provisioningDefaults,
+          o.roleConfigs,
+          o.catalogClient,
+          o.auth,
+          o.logger,
+        ),
+      );
+    } catch (error) {
+      return throwBackstageError(error);
+    }
+  }
+
+  async getOrProvisionExternalUser(
+    userId: string,
+    profile: BackstageUserProfile,
+    missingUserHint: string,
+  ): Promise<UserInfo> {
+    const o = this.options;
+    try {
+      const user = await provisionWithState(this.state, {
+        client: o.client,
+        userId,
+        provisioningEnabled: o.provisioningEnabled,
+        loadProfile: () => Promise.resolve(profile),
+        resolveDefaults: () => Promise.resolve(o.provisioningDefaults),
+        backstageEntity: undefined,
+        logger: o.logger,
+      });
+      return validateExternalUser(user, userId, profile, o.provisioningEnabled);
+    } catch (error) {
+      return throwExternalError(error, missingUserHint);
+    }
+  }
+}
+
+/** Compatibility form retained for package consumers. */
+export async function getOrProvisionUser(
+  client: LiteLLMClient,
+  tokenEntityRef: string | undefined,
+  userId: string | undefined,
+  provisioningEnabled: boolean,
+  provisioningDefaults: ProvisioningDefaults,
+  roleConfigs: RoleConfig[],
+  catalogClient: CatalogClient,
+  auth: AuthService,
+  logger: LoggerService,
+): Promise<UserInfo> {
+  try {
+    return await provisionWithState(
+      legacyState,
+      backstageProvisionRequest(
+        client,
+        tokenEntityRef,
+        userId,
+        provisioningEnabled,
+        provisioningDefaults,
+        roleConfigs,
+        catalogClient,
+        auth,
+        logger,
+      ),
+    );
+  } catch (error) {
+    return throwBackstageError(error);
+  }
+}
+
+/** Shared implementation for the legacy Keycloak function form. */
+export async function getOrProvisionExternalUser(
+  client: LiteLLMClient,
+  userId: string,
+  profile: BackstageUserProfile,
+  provisioningEnabled: boolean,
+  provisioningDefaults: ProvisioningDefaults,
+  logger: LoggerService,
+  missingUserHint: string,
+): Promise<UserInfo> {
+  try {
+    const user = await provisionWithState(legacyState, {
+      client,
+      userId,
+      provisioningEnabled,
+      loadProfile: () => Promise.resolve(profile),
+      resolveDefaults: () => Promise.resolve(provisioningDefaults),
+      backstageEntity: undefined,
+      logger,
+    });
+    return validateExternalUser(user, userId, profile, provisioningEnabled);
+  } catch (error) {
+    return throwExternalError(error, missingUserHint);
   }
 }
 

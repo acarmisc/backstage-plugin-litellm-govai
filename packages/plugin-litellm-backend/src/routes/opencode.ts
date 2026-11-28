@@ -2,10 +2,8 @@ import { Router, Request, Response } from 'express';
 import { VirtualKey, GenerateKeyRequest, UpdateKeyRequest } from '../types';
 import {
   toLiteLLMUserId,
-  effectiveUserId,
   resolveUserId,
   resolveUserProfile,
-  getOrProvisionUser,
   ProvisioningError,
 } from '../provisioning';
 import { litellmKeyCreatePermission } from '@acarmisc/backstage-plugin-litellm-common';
@@ -40,9 +38,7 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
     auth,
     logger,
     userIdDomain,
-    provisioningEnabled,
-    provisioningDefaults,
-    roleConfigs,
+    userProvisioning,
     opencodeCfg,
     assertPermission,
     sendPermissionDenied,
@@ -102,16 +98,9 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
       }
 
       const computedUserId = toLiteLLMUserId(tokenEntityRef, userIdDomain);
-      const userInfo = await getOrProvisionUser(
-        client,
+      const userInfo = await userProvisioning.getOrProvisionUser(
         tokenEntityRef,
         computedUserId,
-        provisioningEnabled,
-        provisioningDefaults,
-        roleConfigs,
-        catalogClient,
-        auth,
-        logger,
       );
 
       // Optional team binding: must be one of the user's own teams.
@@ -130,7 +119,7 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
         return null;
       }
 
-      return { tokenEntityRef, userId: effectiveUserId(computedUserId), userInfo, teamId, redirectUri };
+      return { tokenEntityRef, userId: userInfo.user_id, userInfo, teamId, redirectUri };
     };
 
     router.get('/opencode/connect', async (req: Request, res: Response) => {
