@@ -8,6 +8,7 @@ import { catalogApiRef } from '@backstage/plugin-catalog-react';
 import { ManageTeamDialog, InitialMember } from './ManageTeamDialog';
 import { TeamUsage } from './TeamUsage';
 import { TeamInfo } from '../types';
+import { idleTeamUsageViewState, TeamUsageReader } from '../teamUsageReader';
 
 afterEach(() => cleanup());
 
@@ -74,11 +75,17 @@ describe('ManageTeamDialog membersOnly', () => {
 });
 
 describe('TeamUsage', () => {
+  const reader: TeamUsageReader = {
+    getState: () => idleTeamUsageViewState,
+    load: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
   const base = {
     teams: [team],
     loading: false,
-    getTeamUsage: () => null,
-    getTeamUsageLoading: () => false,
+    reader,
+    dateRange: { start: new Date('2026-09-01'), end: new Date('2026-10-01') },
+    memberBreakdown: false,
   };
 
   test('readOnly shows the sync badge instead of Create / Edit', () => {

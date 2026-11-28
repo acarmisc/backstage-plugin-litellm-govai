@@ -246,6 +246,19 @@ describe('GET /insights/users-monitoring', () => {
     assert.strictEqual(h.client.calls.getSpendLogs[0].userId, 'bob');
     assert.strictEqual(h.client.calls.getSpendLogs[1].userId, 'alice');
   });
+
+  test('profile keeps audit and managed-group visibility for an auditor-manager', async () => {
+    const h = await startHarness({
+      config: { 'litellm.audit.group': 'group:default/auditors' },
+      memberOf: ['group:default/auditors'],
+      groups: [group(['user:default/bob'])],
+    });
+    harnesses.push(h);
+    const r = await req(h.baseUrl, '/user/info', { authRef: 'user:default/alice' });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.can_view_audit, true);
+    assert.deepStrictEqual(r.body.managed_groups, ['Team A']);
+  });
 });
 
 // ---------------------------------------------------------------------------
