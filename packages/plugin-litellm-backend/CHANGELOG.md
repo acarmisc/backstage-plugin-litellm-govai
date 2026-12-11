@@ -9,6 +9,12 @@ commit/PR that bumps the version in `package.json`. Format follows the
 Earlier history: `git log -- packages/plugin-litellm-backend` or the
 [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
 
+## 0.39.0
+
+### Minor Changes
+
+- build: update Backstage 1.57 dependencies, including `backend-plugin-api ^1.12.0`, `catalog-client ^1.16.4`, `errors ^1.4.0`, and `common 0.11.0`.
+
 ## 0.38.0
 
 ### Minor Changes
@@ -77,7 +83,6 @@ Earlier history: `git log -- packages/plugin-litellm-backend` or the
 ### Minor Changes
 
 - fix(security): clear the Snyk audit (highs included). Bump `@backstage/backend-plugin-api` to `^1.11.0` (resolves the high-risk Azure identity / `fast-xml-parser@4.5.1` chain — replaced by patched `@backstage/plugin-auth-node` + `@azure/identity` 4.14.1). Medium fixes come from root-level overrides forcing patched transitive versions: `@octokit/auth-app` 6.1.4 → `@octokit/request` 8.4.1, `@octokit/request-error` 5.1.1, `uuid` 8.3.2. Low: `prismjs` 1.30.0.
-
 
 ## 0.30.1
 
@@ -210,7 +215,7 @@ Requires `@acarmisc/backstage-plugin-litellm-common` `0.2.0`.
 ### Minor Changes
 
 - **feat(keys): `budget_duration` on key generation (#88).** `POST
-  /keys/generate` and `POST /bridge/keys` accept an optional
+/keys/generate` and `POST /bridge/keys` accept an optional
   `budget_duration` (e.g. `"1mo"`) so a key's `max_budget` resets
   periodically. Allowed values come from the new
   `litellm.keys.allowedBudgetDurations` (default `1d`, `7d`, `30d`, `1mo`);
@@ -350,7 +355,7 @@ Requires `@acarmisc/backstage-plugin-litellm-common` `0.2.0`.
   record is writable by the owner (keys created before 0.16, or a stale value
   left when an admin unblocks in the LiteLLM UI), so it could not tell "I blocked
   it" from "an admin blocked it". It is no longer consulted: `POST
-  /keys/:id/unblock` requires the permission for every caller (ownership is still
+/keys/:id/unblock` requires the permission for every caller (ownership is still
   checked), and `blocked_by` / `blocked_at` are kept for audit only. Grant
   `litellm.key.unblock` to the roles that may lift blocks; without a grant, users
   can still block their own keys but an administrator must unblock them. This
@@ -361,11 +366,11 @@ Requires `@acarmisc/backstage-plugin-litellm-common` `0.2.0`.
 ### Patch Changes
 
 - **fix(bridge): map the CLI identity to the same LiteLLM user the UI uses.**
-  0.16.0 derived the bridge user from the *email local part* and required
+  0.16.0 derived the bridge user from the _email local part_ and required
   `litellm.userIdDomain`. That addressed (and auto-provisioned) a different
   LiteLLM user whenever a Keycloak username differs from the email, and made the
   bridge unusable for deployments whose LiteLLM ids are bare entity names.
-  The bridge now separates the two questions: a *verified* email in a trusted
+  The bridge now separates the two questions: a _verified_ email in a trusted
   domain gets you in (`litellm.bridge.allowedEmailDomains`, defaulting to
   `litellm.userIdDomain`; neither set → `403`), and the LiteLLM id is the Keycloak
   `preferred_username` run through the same `litellm.userIdDomain` rule the UI
@@ -415,7 +420,7 @@ package.**
   bridge does not evaluate Backstage permissions.
 - **OpenCode connect** no longer mints or returns anything on `GET`: `GET` shows
   a confirmation page and `POST` creates or **rotates** the key (via LiteLLM key
-  regeneration) — it used to redirect with a key *hash* when a key existed.
+  regeneration) — it used to redirect with a key _hash_ when a key existed.
   Clients that drive the flow with a bare browser `GET` redirect must be updated
   to follow the confirmation.
 - **Server-owned metadata is reserved.** `POST /keys/generate` rejects client

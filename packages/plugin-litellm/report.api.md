@@ -4,7 +4,6 @@
 
 ```ts
 
-import { AnyApiFactory } from '@backstage/frontend-plugin-api';
 import { AnyRouteRefParams } from '@backstage/frontend-plugin-api';
 import { ApiFactory } from '@backstage/frontend-plugin-api';
 import { ApiRef } from '@backstage/frontend-plugin-api';
@@ -44,10 +43,13 @@ import { RouteRef } from '@backstage/frontend-plugin-api';
 import { SpendLogEntry } from '@acarmisc/backstage-plugin-litellm-common';
 import { SpendLogsParams } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamInfo } from '@acarmisc/backstage-plugin-litellm-common';
+import { TeamKeyUsage } from '@acarmisc/backstage-plugin-litellm-common';
+import { TeamKeyUsageRow } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamMember } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamMemberUsage } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamMemberUsageRow } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamObjectPermission } from '@acarmisc/backstage-plugin-litellm-common';
+import { TranslationRefTuple } from '@backstage/frontend-plugin-api';
 import { UpdateKeyRequest } from '@acarmisc/backstage-plugin-litellm-common';
 import { UsageDailyModelPoint } from '@acarmisc/backstage-plugin-litellm-common';
 import { UsageDailyPoint } from '@acarmisc/backstage-plugin-litellm-common';
@@ -55,6 +57,7 @@ import { UsageKeyBreakdown } from '@acarmisc/backstage-plugin-litellm-common';
 import { UsageMetrics } from '@acarmisc/backstage-plugin-litellm-common';
 import { UsageModelBreakdown } from '@acarmisc/backstage-plugin-litellm-common';
 import { UserInfo } from '@acarmisc/backstage-plugin-litellm-common';
+import { UsersMonitoringLogs } from '@acarmisc/backstage-plugin-litellm-common';
 import { VirtualKey } from '@acarmisc/backstage-plugin-litellm-common';
 
 export { AuditLogEntry }
@@ -210,6 +213,8 @@ export class LiteLlmApi implements LiteLlmApiInterface {
     // (undocumented)
     getSpendLogs(params: SpendLogsParams): Promise<PaginatedSpendLogs>;
     // (undocumented)
+    getTeamKeyUsage(teamId: string, startDate: string, endDate: string): Promise<TeamKeyUsage>;
+    // (undocumented)
     getTeamMemberUsage(teamId: string, startDate: string, endDate: string): Promise<TeamMemberUsage>;
     // (undocumented)
     getTeams(): Promise<TeamInfo[]>;
@@ -219,6 +224,11 @@ export class LiteLlmApi implements LiteLlmApiInterface {
     getUsage(startDate: string, endDate: string): Promise<UsageMetrics>;
     // (undocumented)
     getUserInfo(): Promise<UserInfo>;
+    // (undocumented)
+    getUsersMonitoring(params: {
+        startDate: string;
+        endDate: string;
+    }): Promise<UsersMonitoringLogs>;
     // (undocumented)
     getVectorStores(): Promise<VectorStoreInfo[]>;
     // (undocumented)
@@ -287,6 +297,7 @@ export interface LiteLlmApiInterface {
     getQuality(params: SpendLogsParams): Promise<QualityResponse>;
     // (undocumented)
     getSpendLogs(params: SpendLogsParams): Promise<PaginatedSpendLogs>;
+    getTeamKeyUsage(teamId: string, startDate: string, endDate: string): Promise<TeamKeyUsage>;
     getTeamMemberUsage(teamId: string, startDate: string, endDate: string): Promise<TeamMemberUsage>;
     // (undocumented)
     getTeams(): Promise<TeamInfo[]>;
@@ -296,6 +307,11 @@ export interface LiteLlmApiInterface {
     getUsage(startDate: string, endDate: string): Promise<UsageMetrics>;
     // (undocumented)
     getUserInfo(): Promise<UserInfo>;
+    // (undocumented)
+    getUsersMonitoring(params: {
+        startDate: string;
+        endDate: string;
+    }): Promise<UsersMonitoringLogs>;
     // (undocumented)
     getVectorStores(): Promise<VectorStoreInfo[]>;
     // (undocumented)
@@ -328,7 +344,7 @@ export interface LiteLlmApiInterface {
 }
 
 // @public (undocumented)
-export const liteLlmApiRef: ApiRef<LiteLlmApiInterface> & {
+export const liteLlmApiRef: ApiRef<LiteLlmApiInterface, string> & {
     readonly $$type: "@backstage/ApiRef";
 };
 
@@ -380,6 +396,8 @@ export interface LiteLlmConfig {
     display?: {
         hideTeamBudgetForMembers?: boolean;
         hideTeamBudgetForManagers?: boolean;
+        serviceKeyPrefixes?: string[];
+        keySnippets?: string[];
     };
     keyActions?: {
         allowOwnerResetSpend?: boolean;
@@ -425,9 +443,11 @@ kind: "api";
 name: undefined;
 config: {};
 configInput: {};
-output: ExtensionDataRef<AnyApiFactory, "core.api.factory", {}>;
+output: ExtensionDataRef<ApiFactory<unknown, unknown, {
+[x: string]: unknown;
+}>, "core.api.factory", {}>;
 inputs: {};
-params: <TApi, TImpl extends TApi, TDeps extends { [name in string]: unknown; }>(params: ApiFactory<TApi, TImpl, TDeps>) => ExtensionBlueprintParams<AnyApiFactory>;
+params: <TApi, TImpl extends TApi, TDeps extends { [name in string]: unknown; }>(params: ApiFactory<TApi, TImpl, TDeps>) => ExtensionBlueprintParams<ApiFactory>;
 }>;
 "page:litellm": OverridableExtensionDefinition<    {
 kind: "page";
@@ -444,6 +464,8 @@ output: ExtensionDataRef<string, "core.routing.path", {}> | ExtensionDataRef<Rou
 optional: true;
 }> | ExtensionDataRef<JSX_2.Element, "core.reactElement", {}> | ExtensionDataRef<string, "core.title", {
 optional: true;
+}> | ExtensionDataRef<TranslationRefTuple<undefined>, "core.titleTranslation", {
+optional: true;
 }> | ExtensionDataRef<IconElement, "core.icon", {
 optional: true;
 }>;
@@ -451,6 +473,8 @@ inputs: {
 pages: ExtensionInput<ConfigurableExtensionDataRef<JSX_2.Element, "core.reactElement", {}> | ConfigurableExtensionDataRef<string, "core.routing.path", {}> | ConfigurableExtensionDataRef<RouteRef<AnyRouteRefParams>, "core.routing.ref", {
 optional: true;
 }> | ConfigurableExtensionDataRef<string, "core.title", {
+optional: true;
+}> | ConfigurableExtensionDataRef<TranslationRefTuple<undefined>, "core.titleTranslation", {
 optional: true;
 }> | ConfigurableExtensionDataRef<IconElement, "core.icon", {
 optional: true;
@@ -462,7 +486,7 @@ internal: false;
 };
 params: {
 path: string;
-title?: string;
+title?: string | TranslationRefTuple<undefined>;
 icon?: IconElement;
 loader?: () => Promise<JSX_2.Element>;
 routeRef?: RouteRef;
@@ -484,6 +508,8 @@ output: ExtensionDataRef<string, "core.routing.path", {}> | ExtensionDataRef<Rou
 optional: true;
 }> | ExtensionDataRef<JSX_2.Element, "core.reactElement", {}> | ExtensionDataRef<string, "core.title", {
 optional: true;
+}> | ExtensionDataRef<TranslationRefTuple<undefined>, "core.titleTranslation", {
+optional: true;
 }> | ExtensionDataRef<IconElement, "core.icon", {
 optional: true;
 }>;
@@ -491,6 +517,8 @@ inputs: {
 pages: ExtensionInput<ConfigurableExtensionDataRef<JSX_2.Element, "core.reactElement", {}> | ConfigurableExtensionDataRef<string, "core.routing.path", {}> | ConfigurableExtensionDataRef<RouteRef<AnyRouteRefParams>, "core.routing.ref", {
 optional: true;
 }> | ConfigurableExtensionDataRef<string, "core.title", {
+optional: true;
+}> | ConfigurableExtensionDataRef<TranslationRefTuple<undefined>, "core.titleTranslation", {
 optional: true;
 }> | ConfigurableExtensionDataRef<IconElement, "core.icon", {
 optional: true;
@@ -502,7 +530,7 @@ internal: false;
 };
 params: {
 path: string;
-title?: string;
+title?: string | TranslationRefTuple<undefined>;
 icon?: IconElement;
 loader?: () => Promise<JSX_2.Element>;
 routeRef?: RouteRef;
@@ -562,6 +590,10 @@ export { SpendLogsParams }
 
 export { TeamInfo }
 
+export { TeamKeyUsage }
+
+export { TeamKeyUsageRow }
+
 export { TeamMember }
 
 export { TeamMemberUsage }
@@ -611,6 +643,8 @@ export { UsageModelBreakdown }
 export const UsageStats: FC<UsageStatsProps>;
 
 export { UserInfo }
+
+export { UsersMonitoringLogs }
 
 // @public (undocumented)
 export interface VectorStoreInfo {

@@ -1,6 +1,6 @@
 {
   "name": "@acarmisc/backstage-plugin-litellm-common",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Shared types, permissions, and schemas for the LiteLLM Backstage plugin",
   "backstage": {
     "role": "common-library",
@@ -32,11 +32,11 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@backstage/plugin-permission-common": "^0.9.10",
+    "@backstage/plugin-permission-common": "^0.9.13",
     "zod": "^3.22.0"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^24.0.0",
     "esbuild": "^0.28.0",
     "typescript": "^5.9.3"
   }

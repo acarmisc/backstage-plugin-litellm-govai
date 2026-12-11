@@ -3,6 +3,12 @@
 Shared, dependency-light code for the LiteLLM Backstage plugin packages. This
 changelog is maintained by hand.
 
+## 0.11.0
+
+### Minor Changes
+
+- build: require `@backstage/plugin-permission-common ^0.9.13` for Backstage 1.57 compatibility.
+
 ## 0.10.0
 
 ### Minor Changes
