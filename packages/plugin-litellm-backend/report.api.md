@@ -43,6 +43,8 @@ import { Router } from 'express';
 import { SpendLogEntry } from '@acarmisc/backstage-plugin-litellm-common';
 import { SpendLogsParams } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamInfo } from '@acarmisc/backstage-plugin-litellm-common';
+import { TeamKeyUsage } from '@acarmisc/backstage-plugin-litellm-common';
+import { TeamKeyUsageRow } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamMember } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamMemberUsage } from '@acarmisc/backstage-plugin-litellm-common';
 import { TeamMemberUsageRow } from '@acarmisc/backstage-plugin-litellm-common';
@@ -54,6 +56,7 @@ import { UsageKeyBreakdown } from '@acarmisc/backstage-plugin-litellm-common';
 import { UsageMetrics } from '@acarmisc/backstage-plugin-litellm-common';
 import { UsageModelBreakdown } from '@acarmisc/backstage-plugin-litellm-common';
 import { UserInfo } from '@acarmisc/backstage-plugin-litellm-common';
+import type { UserKeyUsage } from '@acarmisc/backstage-plugin-litellm-common';
 import { VirtualKey } from '@acarmisc/backstage-plugin-litellm-common';
 
 // @public
@@ -259,6 +262,10 @@ export class LiteLLMClient {
     // (undocumented)
     deleteTeam(teamId: string): Promise<unknown>;
     generateKey(request: GenerateKeyRequest): Promise<GenerateKeyResponse>;
+    getAllSpendLogs(params: Omit<SpendLogsParams, 'page' | 'pageSize'>, maxPages?: number): Promise<{
+        data: SpendLogEntry[];
+        truncated: boolean;
+    }>;
     // (undocumented)
     getAuditLogs(params: AuditLogsParams): Promise<PaginatedAuditLogs>;
     getSpendLogs(params: SpendLogsParams & {
@@ -271,6 +278,13 @@ export class LiteLLMClient {
     getUsage(startDate: string, endDate: string, userId: string): Promise<UsageMetrics>;
     getUserByEmail(email: string): Promise<UserInfo | null>;
     getUserInfo(userId?: string): Promise<UserInfo | null>;
+    getUsersMonitoringRows(params: {
+        startDate: string;
+        endDate: string;
+    }, maxPages?: number): Promise<{
+        rows: UserKeyUsage[];
+        truncated: boolean;
+    }>;
     listKeys(userId?: string): Promise<VirtualKey[]>;
     listMcpServers(): Promise<Array<{
         id: string;
@@ -377,6 +391,15 @@ export interface LiteLLMUserKey {
     // (undocumented)
     user_id?: string | null;
 }
+
+// @public
+export function managersGroupTransformer(attribute?: string): <E extends {
+    metadata: {
+        annotations?: Record<string, string>;
+    };
+}>(entity: E, group: {
+    attributes?: Record<string, string[] | string>;
+}, _realm?: string) => Promise<E>;
 
 export { ModelInfo }
 
@@ -531,6 +554,10 @@ export interface TeamBudgetVisibility {
 }
 
 export { TeamInfo }
+
+export { TeamKeyUsage }
+
+export { TeamKeyUsageRow }
 
 export { TeamMember }
 

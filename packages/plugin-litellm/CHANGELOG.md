@@ -8,7 +8,13 @@ commit/PR that bumps the version in `package.json`. Format follows the
 `backstage/community-plugins`.
 
 Earlier history: `git log -- packages/plugin-litellm` or the
- [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
+[GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
+
+## 0.59.0
+
+### Minor Changes
+
+- build: align with Backstage 1.57 and `frontend-plugin-api 1.0` (`plugin-catalog-react ^4.0.0`, `core-plugin-api ^1.13.0`, `core-components ^0.18.16`, `common 0.11.0`).
 
 ## 0.58.0
 
@@ -64,7 +70,6 @@ Earlier history: `git log -- packages/plugin-litellm` or the
 ### Minor Changes
 
 - fix(security): clear Snyk audit. Bump `@backstage/plugin-catalog-react` to `^3.3.0` (resolves the `uuid@3` instance inside `@material-table/core`). Root-level overrides force patched transitive versions, resolving the remaining medium/low reports: `@octokit/auth-app` 6.1.4 → `@octokit/request` 8.4.1, `@octokit/request-error` 5.1.1, `uuid` 8.3.2, `prismjs` 1.30.0. Breaking change: none — verified by the existing test suite.
-
 
 ## 0.50.0
 
@@ -240,7 +245,7 @@ Requires `@acarmisc/backstage-plugin-litellm-backend` `0.18.0`.
 
 ### Minor Changes
 
-- feat(`ManageTeamDialog`): **Create Team** now has an *Initial members*
+- feat(`ManageTeamDialog`): **Create Team** now has an _Initial members_
   section. Picked members are added right after the team is created; if some
   cannot be added, the team is kept and a warning lists the failures.
 - feat(`ManageTeamDialog`): wider two-column layout — settings on the left,
@@ -261,7 +266,7 @@ Requires `@acarmisc/backstage-plugin-litellm-backend` `0.18.0`.
   tooltip saying why — for yourself and for peer managers. Shown per team, only
   where the caller holds the role.
 - feat(Teams): with `litellm.teamAdmin.readOnly`, the Teams header shows a
-  *Synced from identity provider* badge (tooltip explains why editing is off)
+  _Synced from identity provider_ badge (tooltip explains why editing is off)
   instead of **Create Team**, and Edit / member / KB / MCP controls are hidden.
 - Team member role badges are shown in the members table of the team dialog.
 
@@ -491,7 +496,7 @@ Requires `@acarmisc/backstage-plugin-litellm-backend` `0.16.0` and
   team keys skip the personal cap — so the `compact` widget on the LiteLLM
   page isn't left unexplained.
 - feat(`LiteLLMBudgetWidget`): the `+N more budgeted keys further from the
-  cap` note is now a link to `/litellm?tab=keys`.
+cap` note is now a link to `/litellm?tab=keys`.
 - feat(`LiteLLMPage`): the active tab is read from and written to `?tab=`
   (`overview` / `keys` / `teams` / `models` / `audit`), so tab-specific
   links work and the URL is shareable.
@@ -553,7 +558,7 @@ Requires `@acarmisc/backstage-plugin-litellm-backend` `0.16.0` and
   is active.
 - fix(dev): give the two mock API extensions in `dev/index.tsx` explicit
   names, resolving a `Plugin 'litellm' provided duplicate extensions:
-  api:litellm` crash that blocked `backstage-cli package start` locally.
+api:litellm` crash that blocked `backstage-cli package start` locally.
 
 ## 0.18.1
 
