@@ -56,6 +56,20 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
   }
 
   if (bridgeCfg.enabled && tokenVerifier) {
+    const configuredDefaultBudget = config.getOptionalNumber(
+      'litellm.keyGeneration.defaultBudget',
+    );
+    // Fail closed on a default that would grant budgets the UI cannot ask for.
+    if (
+      configuredDefaultBudget !== undefined &&
+      (!Number.isFinite(configuredDefaultBudget) ||
+        configuredDefaultBudget <= 0 ||
+        configuredDefaultBudget > keyValidationConfig.maxBudget)
+    ) {
+      throw new Error(
+        `litellm.keyGeneration.defaultBudget must be a positive number no greater than litellm.keys.maxBudget (${keyValidationConfig.maxBudget}); got ${configuredDefaultBudget}`,
+      );
+    }
     // Capture tokenVerifier in the closure to avoid non-null assertion
     const verifier = tokenVerifier;
     const requireClaims = async (req: Request): Promise<BridgeClaims> => {
@@ -121,11 +135,13 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
         const input: GenerateKeyInput = parseResult.data;
 
         // CLI clients don't know the budget policy. When unlimited budgets are
-        // not allowed and the caller sent no max_budget, fall back to the
-        // provisioning default instead of rejecting the mint. An explicit
-        // value (including null) is left alone and validated as usual.
+        // not allowed and the caller sent no max_budget, fall back to
+        // litellm.keyGeneration.defaultBudget (when set) and then to the
+        // provisioning default. An explicit value (including null) is left
+        // alone and validated as usual.
         if (!allowUnlimitedBudget && input.max_budget === undefined) {
-          input.max_budget = provisioningDefaults.maxBudget;
+          input.max_budget =
+            configuredDefaultBudget ?? provisioningDefaults.maxBudget;
         }
 
         // ── Resolve and provision user from verified claims ──────────────────

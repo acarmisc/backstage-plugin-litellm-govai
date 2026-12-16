@@ -5143,6 +5143,133 @@ describe('bridge routes: identity matches the UI', () => {
     }
   });
 
+  test('POST /bridge/keys prefers litellm.keyGeneration.defaultBudget over the provisioning budget', async () => {
+    const h = await startHarness({
+      config: bridgeConfig({
+        'litellm.bridge.allowedEmailDomains': ['abstract.it'],
+        'litellm.keyGeneration.allowUnlimitedBudget': false,
+        'litellm.keyGeneration.defaultBudget': 7,
+        'litellm.provisioning.defaults.maxBudget': 25,
+      }),
+      tokenVerifier: verifier,
+      client: mockClient({ userInfo: { user_id: 'degiorgis', teams: [] } }),
+    });
+    try {
+      const { status, body } = await req(h.baseUrl, 'POST', '/bridge/keys', {
+        ...bearer, body: { alias: 'cli' },
+      });
+      assert.strictEqual(status, 200);
+      const sent = h.client.calls.generateKey[h.client.calls.generateKey.length - 1];
+      assert.strictEqual(sent.max_budget, 7);
+      // Don't pass off a requested budget as a limit verified by the gateway.
+      assert.ok(!('max_budget' in body));
+    } finally {
+      h.server.close();
+    }
+  });
+
+  test('POST /bridge/keys uses litellm.keyGeneration.defaultBudget when the provisioning budget is left to the gateway', async () => {
+    const h = await startHarness({
+      config: bridgeConfig({
+        'litellm.bridge.allowedEmailDomains': ['abstract.it'],
+        'litellm.keyGeneration.allowUnlimitedBudget': false,
+        'litellm.keyGeneration.defaultBudget': 7,
+        'litellm.provisioning.defaults.useGatewayBudgetDefaults': true,
+      }),
+      tokenVerifier: verifier,
+      client: mockClient({ userInfo: { user_id: 'degiorgis', teams: [] } }),
+    });
+    try {
+      const { status } = await req(h.baseUrl, 'POST', '/bridge/keys', {
+        ...bearer, body: { alias: 'cli' },
+      });
+      assert.strictEqual(status, 200);
+      const sent = h.client.calls.generateKey[h.client.calls.generateKey.length - 1];
+      assert.strictEqual(sent.max_budget, 7);
+    } finally {
+      h.server.close();
+    }
+  });
+
+  test('POST /bridge/keys lets an explicit max_budget win and reports the gateway value', async () => {
+    const h = await startHarness({
+      config: bridgeConfig({
+        'litellm.bridge.allowedEmailDomains': ['abstract.it'],
+        'litellm.keyGeneration.allowUnlimitedBudget': false,
+        'litellm.keyGeneration.defaultBudget': 7,
+      }),
+      tokenVerifier: verifier,
+      client: mockClient({
+        userInfo: { user_id: 'degiorgis', teams: [] },
+        generateKey: () => Promise.resolve({ key: 'sk-new', key_alias: 'cli', max_budget: 2 }),
+      }),
+    });
+    try {
+      const { status, body } = await req(h.baseUrl, 'POST', '/bridge/keys', {
+        ...bearer, body: { alias: 'cli', max_budget: 3 },
+      });
+      assert.strictEqual(status, 200);
+      const sent = h.client.calls.generateKey[h.client.calls.generateKey.length - 1];
+      assert.strictEqual(sent.max_budget, 3);
+      assert.strictEqual(body.max_budget, 2);
+    } finally {
+      h.server.close();
+    }
+  });
+
+  test('POST /bridge/keys does not report a max_budget for an unlimited key', async () => {
+    const h = await startHarness({
+      config: bridgeConfig({
+        'litellm.bridge.allowedEmailDomains': ['abstract.it'],
+        'litellm.keyGeneration.allowUnlimitedBudget': true,
+        'litellm.keyGeneration.defaultBudget': 7,
+      }),
+      tokenVerifier: verifier,
+      client: mockClient({ userInfo: { user_id: 'degiorgis', teams: [] } }),
+    });
+    try {
+      const { status, body } = await req(h.baseUrl, 'POST', '/bridge/keys', {
+        ...bearer, body: { alias: 'cli', max_budget: null },
+      });
+      assert.strictEqual(status, 200);
+      assert.ok(!('max_budget' in body), JSON.stringify(body));
+    } finally {
+      h.server.close();
+    }
+  });
+
+  test('POST /bridge/keys rejects a litellm.keyGeneration.defaultBudget above the key ceiling', async () => {
+    await assert.rejects(
+      () => startHarness({
+        config: bridgeConfig({
+          'litellm.bridge.allowedEmailDomains': ['abstract.it'],
+          'litellm.keyGeneration.defaultBudget': 101,
+          'litellm.keys.maxBudget': 100,
+        }),
+        tokenVerifier: verifier,
+        client: mockClient({ userInfo: { user_id: 'degiorgis', teams: [] } }),
+      }),
+      /defaultBudget must be a positive number no greater than litellm.keys.maxBudget \(100\)/,
+    );
+  });
+
+  test('a litellm.keyGeneration.defaultBudget above the key ceiling does not fail startup while the bridge is off', async () => {
+    const h = await startHarness({
+      config: {
+        'litellm.bridge.enabled': false,
+        'litellm.keyGeneration.defaultBudget': 101,
+        'litellm.keys.maxBudget': 100,
+      },
+      client: mockClient({}),
+    });
+    try {
+      const { status } = await req(h.baseUrl, 'GET', '/bridge/health');
+      assert.strictEqual(status, 404);
+    } finally {
+      h.server.close();
+    }
+  });
+
   test('POST /bridge/keys keeps an explicit max_budget and still rejects explicit null when unlimited is not allowed', async () => {
     const h = await startHarness({
       config: bridgeConfig({

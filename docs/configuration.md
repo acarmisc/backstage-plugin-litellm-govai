@@ -96,7 +96,8 @@ litellm:
           - claude-3-5-sonnet
         userRole: internal_user
 
-  # Optional — controls for the "Generate New Key" form in the frontend.
+  # Optional — controls for the "Generate New Key" form in the frontend and
+  # the budget the CLI bridge applies to mints that send none.
   keyGeneration:
     # Show the "Unlimited budget" checkbox. When false, a positive max
     # budget is always required.
@@ -105,6 +106,12 @@ litellm:
     # Require a team to be selected before a key can be generated.
     # Set to false to allow personal, team-less keys.
     teamRequired: true   # default
+
+    # Optional — budget (USD) the CLI bridge applies when the CLI mints a key
+    # without a max_budget and unlimited budgets are disallowed. Independent of
+    # provisioning.defaults.maxBudget. Must be positive and no greater than
+    # litellm.keys.maxBudget. Unset keeps the provisioning-default fallback.
+    # defaultBudget: 10
 
   # Optional — hide real team budget dollars while still showing the level
   # of consumption (percent of cap, ok/near/over status, reset window).
@@ -211,6 +218,7 @@ litellm:
 | `litellm.provisioning.roles[].metadata` | object | no | — | Merged over default metadata |
 | `litellm.keyGeneration.allowUnlimitedBudget` | boolean | no | `false` | Show the "Unlimited budget" checkbox in the Generate New Key form |
 | `litellm.keyGeneration.teamRequired` | boolean | no | `true` | Require a team to be selected before a key can be generated |
+| `litellm.keyGeneration.defaultBudget` | number | no | — | Budget (USD) the [CLI bridge](cli-bridge.md) applies when the CLI sends no `max_budget` and unlimited budgets are disallowed. Independent of `provisioning.defaults.maxBudget`; must be positive and no greater than `litellm.keys.maxBudget` (the bridge fails to start otherwise). Unset keeps the provisioning-default fallback |
 | `litellm.keys.maxBudget` | number | no | `100` | Server-side ceiling (USD) for a key's `max_budget` on generate/update |
 | `litellm.keys.maxTpm` | number | no | `100000` | Server-side ceiling for a key's tokens-per-minute limit |
 | `litellm.keys.maxRpm` | number | no | `1000` | Server-side ceiling for a key's requests-per-minute limit |

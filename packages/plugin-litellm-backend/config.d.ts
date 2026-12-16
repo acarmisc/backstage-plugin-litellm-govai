@@ -322,6 +322,17 @@ export interface Config {
        * @default true
        */
       teamRequired?: boolean;
+
+      /**
+       * Budget (USD) the CLI bridge (POST /bridge/keys) applies when
+       * allowUnlimitedBudget is false and the caller sends no `max_budget`.
+       * Separate from provisioning.defaults.maxBudget so CLI keys do not
+       * inherit the user-account budget. Must be positive and no greater than
+       * litellm.keys.maxBudget; an out-of-range value fails startup when the
+       * bridge is enabled. When unset, the provisioning default fallback is
+       * kept.
+       */
+      defaultBudget?: number;
     };
 
     /**
