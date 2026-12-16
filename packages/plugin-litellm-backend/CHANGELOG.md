@@ -9,6 +9,12 @@ commit/PR that bumps the version in `package.json`. Format follows the
 Earlier history: `git log -- packages/plugin-litellm-backend` or the
 [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
 
+## 0.39.1
+
+### Patch Changes
+
+- fix: `litellm.keyGeneration.defaultBudget` gives CLI keys a separate default when unlimited budgets are disabled. Leaving it unset preserves the provisioning fallback.
+
 ## 0.39.0
 
 ### Minor Changes
