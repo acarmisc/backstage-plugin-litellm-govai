@@ -40,6 +40,7 @@ import {
 } from '../types';
 import { fmtUsd, fmtInt, modelsWithUsage } from '../format';
 import { userBudgetKpi } from '../budget';
+import { modelSpendByDate } from '../modelSpend';
 import {
   ChartCard,
   ChartTooltip,
@@ -204,31 +205,11 @@ export const UsageStats: FC<UsageStatsProps> = ({
     [dailyData],
   );
 
-  // ── Stacked spend by model per day ──────────────────────────────────────
-  const { modelSpendByDate, topModels: topSpendModels } = useMemo(() => {
-    const rows = usage?.daily_by_model ?? [];
-    const modelTotals: Record<string, number> = {};
-    for (const r of rows) modelTotals[r.model] = (modelTotals[r.model] ?? 0) + r.spend;
-
-    const top = Object.entries(modelTotals)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, TOP_N_MODELS)
-      .map(([m]) => m);
-
-    const dateMap: Record<string, Record<string, number>> = {};
-    for (const r of rows) {
-      if (!dateMap[r.date]) dateMap[r.date] = {};
-      const bucket = top.includes(r.model) ? r.model : 'Other';
-      dateMap[r.date][bucket] = (dateMap[r.date][bucket] ?? 0) + r.spend;
-    }
-
-    const sorted = Object.entries(dateMap)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, m]) => ({ date, ...m }));
-
-    const hasOther = sorted.some(r => (r as any).Other > 0);
-    return { modelSpendByDate: sorted, topModels: hasOther ? [...top, 'Other'] : top };
-  }, [usage]);
+  // ── Spend by model per day ──────────────────────────────────────────────
+  const { rows: modelSpendRows, models: topSpendModels } = useMemo(
+    () => modelSpendByDate(usage?.daily_by_model ?? [], TOP_N_MODELS),
+    [usage],
+  );
 
   // ── Model breakdown rows ─────────────────────────────────────────────────
   const modelRows = useMemo(() => {
@@ -496,12 +477,12 @@ export const UsageStats: FC<UsageStatsProps> = ({
       {tab === 'costs' && (
         <Grid container spacing={2}>
           {/* Daily spend by model — the headline chart, given full width so the
-              stack and its colour key stay legible with up to seven series. */}
+              series and their colour key stay legible with up to seven of them. */}
           <Grid item xs={12}>
             <ChartCard title="Daily spend by model" height={260}>
-              <ChartOrFallback loading={loading} empty={modelSpendByDate.length === 0} height={260}>
+              <ChartOrFallback loading={loading} empty={modelSpendRows.length === 0} height={260}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={modelSpendByDate} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+                  <AreaChart data={modelSpendRows} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid {...chart.grid} />
                     <XAxis dataKey="date" tickFormatter={fmtDateShort} {...chart.axis} />
                     <YAxis tickFormatter={fmtUsdCompact} width={56} {...chart.axis} />
@@ -514,7 +495,6 @@ export const UsageStats: FC<UsageStatsProps> = ({
                         key={m}
                         type="monotone"
                         dataKey={m}
-                        stackId="spend"
                         stroke={chartColor(m)}
                         strokeWidth={1.5}
                         fill={chartColor(m)}
