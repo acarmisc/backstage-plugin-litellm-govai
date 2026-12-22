@@ -140,6 +140,7 @@ export interface KeyFormDialogProps {
         allowUnlimitedBudget: boolean;
         teamRequired: boolean;
         allowedDurations?: string[];
+        fixedTeam?: string;
     };
     // (undocumented)
     keys: VirtualKey[];
@@ -406,6 +407,7 @@ export interface LiteLlmConfig {
         allowedDurations?: string[];
         allowUnlimitedBudget: boolean;
         teamRequired: boolean;
+        fixedTeam?: string;
     };
     supportContact?: string;
     teamManagement?: {
