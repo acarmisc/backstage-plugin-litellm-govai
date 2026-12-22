@@ -477,7 +477,7 @@ export const UsageStats: FC<UsageStatsProps> = ({
       {tab === 'costs' && (
         <Grid container spacing={2}>
           {/* Daily spend by model — the headline chart, given full width so the
-              stack and its colour key stay legible with up to seven series. */}
+              series and their colour key stay legible with up to seven of them. */}
           <Grid item xs={12}>
             <ChartCard title="Daily spend by model" height={260}>
               <ChartOrFallback loading={loading} empty={modelSpendRows.length === 0} height={260}>
