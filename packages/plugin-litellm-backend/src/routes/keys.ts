@@ -38,7 +38,9 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
     logger,
     auditGroup,
     allowUnlimitedBudget,
+    personalOnly,
     teamRequired,
+    fixedTeam,
     allowOwnerResetSpend,
     keyValidationConfig,
     authorizeKeyAction,
@@ -184,6 +186,8 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
         config: {
           allowUnlimitedBudget,
           teamRequired,
+          fixedTeam,
+          personalOnly,
         },
         catalogClient,
         auth,
