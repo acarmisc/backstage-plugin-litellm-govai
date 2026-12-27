@@ -1,10 +1,10 @@
 import { Router, Request, Response } from 'express';
+import escapeHtml from 'escape-html';
 import { VirtualKey, GenerateKeyRequest, UpdateKeyRequest } from '../types';
 import {
   toLiteLLMUserId,
   resolveUserId,
   resolveUserProfile,
-  ProvisioningError,
 } from '../provisioning';
 import { litellmKeyCreatePermission } from '@acarmisc/backstage-plugin-litellm-common';
 import { LiteLLMUpstreamError } from '../client';
@@ -16,8 +16,8 @@ import type { RouterContext } from './context';
  * the OpenCode plugin runs its callback listener on 127.0.0.1. This
  * keeps the flow from being usable as an open redirect.
  */
-function isValidRedirectUri(uri: string | undefined): boolean {
-  if (!uri) return false;
+function isValidRedirectUri(uri: unknown): uri is string {
+  if (typeof uri !== 'string') return false;
   try {
     const url = new URL(uri);
     return (
@@ -82,15 +82,13 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
       }
 
       // For GET, redirectUri is in query; for POST, it's in body.
-      const redirectUriParam = (req.query.redirect_uri || req.body.redirect_uri) as string | undefined;
-      if (!isValidRedirectUri(redirectUriParam)) {
+      const redirectUri: unknown = req.query.redirect_uri || req.body.redirect_uri;
+      if (!isValidRedirectUri(redirectUri)) {
         res.status(400).json({
           error: 'Invalid redirect_uri — expected http://localhost:<port>/callback',
         });
         return null;
       }
-      // After isValidRedirectUri check, we know redirectUriParam is a valid string (! to tell TS).
-      const redirectUri = redirectUriParam!;
 
       if (!(await assertPermission(req, litellmKeyCreatePermission))) {
         sendPermissionDenied(res, litellmKeyCreatePermission);
@@ -104,7 +102,13 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
       );
 
       // Optional team binding: must be one of the user's own teams.
-      const teamId = (req.query.team || req.body.team) as string | undefined;
+      // Repeated or nested parameters parse to arrays/objects: reject them.
+      const teamParam: unknown = req.query.team || req.body.team || undefined;
+      if (teamParam !== undefined && typeof teamParam !== 'string') {
+        res.status(400).json({ error: 'team must be a single string' });
+        return null;
+      }
+      const teamId = teamParam;
       if (teamId) {
         const userTeams = userInfo?.teams ?? [];
         if (!userTeams.includes(teamId)) {
@@ -165,10 +169,6 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
         res.set('Content-Type', 'text/html; charset=utf-8');
         res.status(200).send(html);
       } catch (error: unknown) {
-        if (error instanceof ProvisioningError) {
-          res.status(error.status).json(error.body);
-          return;
-        }
         sendError(res, error, logger, 'OpenCode connect GET');
       }
     });
@@ -279,28 +279,8 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
         if (teamId) url.searchParams.set('team', teamId);
         res.redirect(302, url.href);
       } catch (error: unknown) {
-        if (error instanceof ProvisioningError) {
-          res.status(error.status).json(error.body);
-          return;
-        }
         sendError(res, error, logger, 'OpenCode connect POST');
       }
     });
   }
-
-  /**
-   * Escape HTML special characters in strings to prevent XSS.
-   * Used when interpolating team IDs and redirect URIs into the confirmation form.
-   */
-  function escapeHtml(text: string): string {
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;',
-    };
-    return text.replace(/[&<>"']/g, c => map[c]);
-  }
-
 }

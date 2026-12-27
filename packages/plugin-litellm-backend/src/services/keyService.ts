@@ -9,6 +9,7 @@
 import { AuthService, LoggerService } from '@backstage/backend-plugin-api';
 import { CatalogClient } from '@backstage/catalog-client';
 import { LiteLLMClient } from '../client';
+import { ClientFacingError } from '../errors';
 import {
   GenerateKeyRequest,
   GenerateKeyResponse,
@@ -50,7 +51,7 @@ export interface KeyCreateContext {
 }
 
 /** Error thrown during key creation — maps to HTTP responses. */
-export class KeyServiceError extends Error {
+export class KeyServiceError extends ClientFacingError {
   constructor(
     public status: number,
     public body: Record<string, unknown>,

@@ -2,7 +2,6 @@ import { Router, Request, Response } from 'express';
 import { TeamInfo } from '../types';
 import {
   toLiteLLMUserId,
-  ProvisioningError,
   isUserMemberOfGroup,
 } from '../provisioning';
 import {
@@ -59,10 +58,6 @@ export function registerTeamsRoutes(router: Router, ctx: RouterContext): void {
       // from members. Managers who need the numbers use /teams/managed.
       respondTeamList(res, list, ctx, 'member');
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch teams');
     }
   });
@@ -391,22 +386,12 @@ export function registerTeamsRoutes(router: Router, ctx: RouterContext): void {
 
       // (b) the member must exist in LiteLLM — provision on the spot if enabled
       const computedUserId = toLiteLLMUserId(userEntityRef, userIdDomain);
-      let litellmUserId: string;
       try {
         const member = await userProvisioning.getOrProvisionUser(
           userEntityRef,
           computedUserId,
         );
-        litellmUserId = member.user_id;
-      } catch (err: unknown) {
-        if (err instanceof ProvisioningError) {
-          res.status(err.status).json(err.body);
-          return;
-        }
-        throw err;
-      }
-
-      try {
+        const litellmUserId = member.user_id;
         await client.teamMemberAdd({
           team_id: teamId,
           user_id: litellmUserId,

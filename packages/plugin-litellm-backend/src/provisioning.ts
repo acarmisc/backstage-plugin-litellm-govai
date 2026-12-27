@@ -4,7 +4,7 @@ import { CatalogClient } from '@backstage/catalog-client';
 import { Request } from 'express';
 import { LiteLLMClient, LiteLLMUpstreamError } from './client';
 import { UserInfo, ProvisioningDefaults, RoleConfig } from './types';
-import { sanitizeUpstreamMessage } from './errors';
+import { ClientFacingError, sanitizeUpstreamMessage } from './errors';
 
 /**
  * Converts a Backstage user entity ref to a LiteLLM user_id.
@@ -326,7 +326,7 @@ const recordEmail = (user: UserInfo): string | undefined =>
 // UserProvisioning below so their adoption and single-flight state stay isolated.
 const legacyState = createProvisioningState();
 
-export class ProvisioningError extends Error {
+export class ProvisioningError extends ClientFacingError {
   status: number;
   body: { error: string; hint: string; provisioning: boolean };
 

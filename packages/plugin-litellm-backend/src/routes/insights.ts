@@ -1,7 +1,6 @@
 import { Router, Request, Response } from 'express';
 import type { UsersMonitoringLogs } from '@acarmisc/backstage-plugin-litellm-common';
 import { PaginatedSpendLogs } from '../types';
-import { ProvisioningError } from '../provisioning';
 import { canQuerySpendLogsForUser, resolveMonitoringScope } from '../monitoringScope';
 import { sendError } from '../errors';
 import type { RouterContext } from './context';
@@ -45,10 +44,6 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
       });
       res.json(result);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch spend logs');
     }
   });
@@ -126,10 +121,6 @@ export function registerInsightsRoutes(router: Router, ctx: RouterContext): void
       });
       res.json(summary ?? { configured: false });
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch quality summary');
     }
   });

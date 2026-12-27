@@ -4349,6 +4349,23 @@ describe('router /opencode/connect — enabled', () => {
     assert.strictEqual(status, 400);
   });
 
+  test('400 when redirect_uri or team is repeated', async () => {
+    for (const path of [`${CONNECT}&redirect_uri=http://localhost:1456/callback`, `${CONNECT}&team=finance&team=marketing`]) {
+      const { status } = await reqNoRedirect(h.baseUrl, path, { authRef: 'user:default/alice' });
+      assert.strictEqual(status, 400, path);
+    }
+  });
+
+  test('GET escapes request values in the confirmation form', async () => {
+    const uri = encodeURIComponent(`http://localhost:1456/callback?x="'><script>alert(1)</script>`);
+    const { status, body } = await reqNoRedirect(h.baseUrl, `/opencode/connect?redirect_uri=${uri}`, {
+      authRef: 'user:default/alice',
+    });
+    assert.strictEqual(status, 200);
+    assert.ok(!body.includes('<script>'));
+    assert.ok(body.includes('&quot;&#39;&gt;&lt;script&gt;'));
+  });
+
   test('GET returns HTML 200 with a form (no state change)', async () => {
     const { status, body } = await reqNoRedirect(h.baseUrl, CONNECT, {
       authRef: 'user:default/alice',

@@ -3,7 +3,6 @@ import { VirtualKey, ModelInfo, UsageMetrics, UpdateKeyRequest } from '../types'
 import {
   resolveUserId,
   isUserMemberOfGroup,
-  ProvisioningError,
 } from '../provisioning';
 import {
   litellmKeyCreatePermission,
@@ -17,7 +16,7 @@ import {
   type GenerateKeyInput,
   type UpdateKeyInput,
 } from '@acarmisc/backstage-plugin-litellm-common';
-import { createKeyForUser, KeyServiceError, type KeyCreateContext } from '../services/keyService';
+import { createKeyForUser, type KeyCreateContext } from '../services/keyService';
 import { sendError, sanitizeUpstreamMessage } from '../errors';
 import { findDisallowedModels } from '../services/modelAccess';
 import type { RouterContext } from './context';
@@ -59,10 +58,6 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
         managed_groups: scope.managedGroupNames,
       });
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch user info');
     }
   });
@@ -75,10 +70,6 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
       const keys: VirtualKey[] = await client.listKeys(userId);
       res.json(keys);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'list keys');
     }
   });
@@ -143,10 +134,6 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
       }
       res.json(response);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'prune expired keys');
     }
   });
@@ -197,14 +184,6 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
       );
       res.json(result);
     } catch (error: unknown) {
-      if (error instanceof KeyServiceError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       // LiteLLM's enterprise team-key hook silently overrides the requested
       // `duration` with the team's `metadata.team_member_key_duration` when a
       // team_id is set, before parsing it. A malformed value there 500s with
@@ -538,10 +517,6 @@ export function registerKeysRoutes(router: Router, ctx: RouterContext): void {
       );
       res.json(usage);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch usage');
     }
   });

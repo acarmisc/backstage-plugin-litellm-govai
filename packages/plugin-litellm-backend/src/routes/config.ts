@@ -79,7 +79,7 @@ export function registerConfigRoutes(router: Router, ctx: RouterContext): void {
       res.status(403).json({ error: 'Access denied: not a member of the audit group' });
       return;
     }
-    const group = (req.query.group as string | undefined)?.trim();
+    const group = typeof req.query.group === 'string' ? req.query.group.trim() : '';
     if (!group) {
       res.status(400).json({ error: 'group query parameter is required (e.g. group=group:default/ai-platform)' });
       return;

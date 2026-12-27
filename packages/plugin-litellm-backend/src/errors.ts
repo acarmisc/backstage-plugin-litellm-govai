@@ -17,18 +17,13 @@ import { LiteLLMUpstreamError } from './client';
 const HTML_TAG_PATTERN = /<[^>]*>|&[a-z]+;/gi;
 
 /**
- * Type guard: narrows unknown to {status: number; body: Record<string, unknown>}.
- * Used to detect custom errors that have status and body properties.
+ * Base for errors whose `status` and `body` were written for the client.
+ * Only these are passed through verbatim: a foreign error that merely happens
+ * to carry `status`/`body` (e.g. from an HTTP library) must not reach the caller.
  */
-export function isHttpishError(error: unknown): error is { status: number; body: Record<string, unknown> } {
-  return (
-    error !== null &&
-    typeof error === 'object' &&
-    'status' in error &&
-    'body' in error &&
-    typeof (error as any).status === 'number' && // any: property access after guard check
-    typeof (error as any).body === 'object' // any: property access after guard check
-  );
+export abstract class ClientFacingError extends Error {
+  abstract readonly status: number;
+  abstract readonly body: Record<string, unknown>;
 }
 
 /**
@@ -74,7 +69,7 @@ export function sanitizeUpstreamMessage(msg: string): string {
  * - LiteLLMUpstreamError 401/403 → 502 generic (prevent session logout)
  * - LiteLLMUpstreamError 5xx or network → 502 generic
  * - LiteLLMUpstreamError 4xx (other) → 400 with sanitized message + param if present
- * - KeyServiceError / ProvisioningError / objects with status+body → pass through
+ * - ClientFacingError (KeyServiceError / ProvisioningError) → pass through
  * - Backstage-style errors (name: InputError/NotAllowedError/NotFoundError/ConflictError) → map to 400/403/404/409
  * - Anything else → 500 (message logged server-side, not returned)
  *
@@ -86,8 +81,7 @@ export function toHttpError(error: unknown): {
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   _logMessage?: string;
 } {
-  // KeyServiceError and ProvisioningError have status + body fields — pass through.
-  if (isHttpishError(error)) {
+  if (error instanceof ClientFacingError) {
     return {
       status: error.status,
       body: error.body,
@@ -135,7 +129,7 @@ export function toHttpError(error: unknown): {
     'message' in error
   ) {
     const name = (error as any).name; // any: error name type varies, guarded by 'in' checks
-    const message = String((error as any).message); // any: error message type varies, guarded by 'in' checks
+    const message = sanitizeUpstreamMessage(String((error as any).message)); // any: error message type varies, guarded by 'in' checks
 
     if (name === 'InputError') {
       return {

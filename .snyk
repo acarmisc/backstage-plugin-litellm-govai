@@ -1,0 +1,8 @@
+# Snyk (https://snyk.io) policy file
+version: v1.25.0
+# Snyk Code only: test files use dummy credentials, local HTTP servers and
+# throwaway RSA keys, which it reports as findings.
+exclude:
+  global:
+    - "**/*.test.ts"
+    - "**/*.test.tsx"
