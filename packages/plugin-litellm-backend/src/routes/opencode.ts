@@ -1,5 +1,4 @@
 import { Router, Request, Response } from 'express';
-import escapeHtml from 'escape-html';
 import { VirtualKey, GenerateKeyRequest, UpdateKeyRequest } from '../types';
 import {
   toLiteLLMUserId,
@@ -13,8 +12,9 @@ import type { RouterContext } from './context';
 
 /**
  * Only loopback http://localhost:<port>/callback redirect URIs are accepted —
- * the OpenCode plugin runs its callback listener on 127.0.0.1. This
- * keeps the flow from being usable as an open redirect.
+ * the OpenCode plugin runs its callback listener on 127.0.0.1. No query,
+ * fragment or userinfo is allowed. This keeps the flow from being usable as
+ * an open redirect and matches isLoopbackCallback in plugin-litellm/connect.ts.
  */
 function isValidRedirectUri(uri: unknown): uri is string {
   if (typeof uri !== 'string') return false;
@@ -23,12 +23,48 @@ function isValidRedirectUri(uri: unknown): uri is string {
     return (
       url.protocol === 'http:' &&
       (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
-      url.pathname === '/callback'
+      url.pathname === '/callback' &&
+      url.search === '' &&
+      url.hash === '' &&
+      url.username === '' &&
+      url.password === ''
     );
   } catch {
     return false;
   }
 }
+
+// The confirmation page is fully static: it reflects no request data. The
+// form has no action, so the browser posts back to the current URL including
+// its query string, where POST reads redirect_uri and team again.
+const CONNECT_PAGE_HEAD = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenCode Connect</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #f5f5f5; }
+    .container { max-width: 400px; margin: 0 auto; background: white; border-radius: 8px; padding: 2rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    h1 { margin-top: 0; color: #333; font-size: 1.5rem; }
+    p { color: #666; line-height: 1.5; }
+    button { background: #0066cc; color: white; border: none; padding: 0.75rem 1.5rem; border-radius: 4px; cursor: pointer; font-size: 1rem; }
+    button:hover { background: #0052a3; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Connect to OpenCode</h1>
+    <p>`;
+const CONNECT_PAGE_TAIL = `</p>
+    <form method="POST">
+      <button type="submit">Connect</button>
+    </form>
+  </div>
+</body>
+</html>`;
+const CONNECT_PAGE_PERSONAL = `${CONNECT_PAGE_HEAD}This will create or rotate your OpenCode API key.${CONNECT_PAGE_TAIL}`;
+const CONNECT_PAGE_TEAM = `${CONNECT_PAGE_HEAD}This will create or rotate your OpenCode API key for the team selected in the app that opened this page.${CONNECT_PAGE_TAIL}`;
 
 
 export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void {
@@ -131,38 +167,9 @@ export function registerOpencodeRoutes(router: Router, ctx: RouterContext): void
         const validation = await validateOpenCodeRequest(req, res);
         if (!validation) return;
 
-        const { teamId, redirectUri } = validation;
-
-        // GET returns an HTML form without changing state (no key mint/rotate yet).
+        // GET returns a static HTML form without changing state (no key mint/rotate yet).
         // The form allows the user to review the connection and submit to POST.
-        const teamDisplay = teamId ? ` for team ${escapeHtml(teamId)}` : '';
-        const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenCode Connect</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #f5f5f5; }
-    .container { max-width: 400px; margin: 0 auto; background: white; border-radius: 8px; padding: 2rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-    h1 { margin-top: 0; color: #333; font-size: 1.5rem; }
-    p { color: #666; line-height: 1.5; }
-    button { background: #0066cc; color: white; border: none; padding: 0.75rem 1.5rem; border-radius: 4px; cursor: pointer; font-size: 1rem; }
-    button:hover { background: #0052a3; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <h1>Connect to OpenCode</h1>
-    <p>This will create or rotate your OpenCode API key${teamDisplay}.</p>
-    <form method="POST">
-      <input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}">
-      ${teamId ? `<input type="hidden" name="team" value="${escapeHtml(teamId)}">` : ''}
-      <button type="submit">Connect</button>
-    </form>
-  </div>
-</body>
-</html>`;
+        const html = validation.teamId ? CONNECT_PAGE_TEAM : CONNECT_PAGE_PERSONAL;
 
         res.set('Cache-Control', 'no-store');
         res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' http://localhost:* http://127.0.0.1:*");
