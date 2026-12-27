@@ -9,6 +9,15 @@ commit/PR that bumps the version in `package.json`. Format follows the
 Earlier history: `git log -- packages/plugin-litellm-backend` or the
 [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
 
+## 0.39.2
+
+### Patch Changes
+
+- fix(security): only errors written for the client have their status and body passed through; messages of Backstage-style errors are sanitized. Responses are built in one Express error handler.
+- fix(security): the OpenCode confirmation page is static. It reflects no request data and no longer shows the team id.
+- fix(security): `/opencode/connect` accepts only `http://localhost|127.0.0.1:<port>/callback`. A `redirect_uri` with a query string, fragment or credentials, and a repeated `redirect_uri` or `team`, return 400.
+- fix: adding a team member answers with an error when provisioning fails unexpectedly, instead of leaving the request pending.
+
 ## 0.39.1
 
 ### Patch Changes

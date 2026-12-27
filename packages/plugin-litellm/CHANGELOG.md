@@ -10,6 +10,12 @@ commit/PR that bumps the version in `package.json`. Format follows the
 Earlier history: `git log -- packages/plugin-litellm` or the
 [GitHub tags](https://github.com/acarmisc/backstage-plugin-litellm-govai/tags).
 
+## 0.59.1
+
+### Patch Changes
+
+- fix(security): the connect page renders the form that hands keys to the local client with React and rebuilds its loopback address from constants and the port. A `redirect_uri` with credentials is rejected.
+
 ## 0.59.0
 
 ### Minor Changes
