@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { litellmTeamUsageReadPermission } from '@acarmisc/backstage-plugin-litellm-common';
 import { LiteLLMUpstreamError } from '../client';
 import { TeamInfo, UsageMetrics } from '../types';
-import { isUserMemberOfGroup, ProvisioningError } from '../provisioning';
+import { isUserMemberOfGroup } from '../provisioning';
 import { redactTeamUsage } from '../teamBudgetVisibility';
 import {
   buildTeamKeyUsage,
@@ -110,10 +110,6 @@ export function registerTeamUsageRoutes(router: Router, ctx: RouterContext): voi
       }
       res.json(hide ? redactTeamUsage(usage) : usage);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch team usage');
     }
   });
@@ -223,10 +219,6 @@ export function registerTeamUsageRoutes(router: Router, ctx: RouterContext): voi
       });
       res.json(hideFor(isManager) ? redactTeamMemberUsage(breakdown) : breakdown);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch team member usage');
     }
   });
@@ -254,10 +246,6 @@ export function registerTeamUsageRoutes(router: Router, ctx: RouterContext): voi
       });
       res.json(hideFor(isManager) ? redactTeamKeyUsage(keyUsage) : keyUsage);
     } catch (error: unknown) {
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
       sendError(res, error, logger, 'fetch team key usage');
     }
   });

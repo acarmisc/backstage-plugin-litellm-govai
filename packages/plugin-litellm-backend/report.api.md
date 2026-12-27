@@ -427,8 +427,10 @@ export interface ProvisioningDefaults {
     userRole?: string;
 }
 
+// Warning: (ae-forgotten-export) The symbol "ClientFacingError" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export class ProvisioningError extends Error {
+export class ProvisioningError extends ClientFacingError {
     constructor(message: string, hint: string, provisioning: boolean, status?: number);
     // (undocumented)
     body: {

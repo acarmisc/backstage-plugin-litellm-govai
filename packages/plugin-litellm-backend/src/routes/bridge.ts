@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { Config } from '@backstage/config';
-import { ProvisioningError } from '../provisioning';
 import {
   BridgeAuthError,
   BridgeIdentityError,
@@ -13,7 +12,7 @@ import {
 } from '../bridge';
 import { isModelAllowed, ALL_PROXY_MODELS, type GenerateKeyInput } from '@acarmisc/backstage-plugin-litellm-common';
 import { teamMcpServers } from '../services/mcpAccess';
-import { createKeyForUser, KeyServiceError, type KeyCreateContext } from '../services/keyService';
+import { createKeyForUser, type KeyCreateContext } from '../services/keyService';
 import { sendError } from '../errors';
 import { createGenerateKeyInputSchema } from '@acarmisc/backstage-plugin-litellm-common';
 import type { RouterContext } from './context';
@@ -88,14 +87,6 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
       }
       if (error instanceof BridgeIdentityError) {
         res.status(403).json({ error: 'forbidden', detail: error.message });
-        return;
-      }
-      if (error instanceof KeyServiceError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      if (error instanceof ProvisioningError) {
-        res.status(error.status).json(error.body);
         return;
       }
       sendError(res, error, logger, 'bridge request');
