@@ -9,7 +9,7 @@
  * - All error logging happens server-side only
  */
 
-import { Response } from 'express';
+import { ErrorRequestHandler, Response } from 'express';
 import { LoggerService } from '@backstage/backend-plugin-api';
 import { LiteLLMUpstreamError } from './client';
 
@@ -194,8 +194,8 @@ export function toHttpError(error: unknown): {
 }
 
 /**
- * Express error handler helper. Logs the real error server-side and responds
- * via toHttpError.
+ * Route catch helper. Logs the real error server-side, then forwards it to
+ * the Express error chain, where errorResponseHandler builds the response.
  *
  * @param res Express Response object
  * @param error The caught error (any type)
@@ -208,7 +208,7 @@ export function sendError(
   logger: LoggerService,
   context: string,
 ): void {
-  const { status, body, logLevel, _logMessage } = toHttpError(error);
+  const { logLevel, _logMessage } = toHttpError(error);
 
   const realMessage = _logMessage || (error instanceof Error ? error.message : String(error));
   if (logLevel === 'error') {
@@ -219,5 +219,31 @@ export function sendError(
     logger.info(`${context}: ${realMessage}`);
   }
 
-  res.status(status).json(body);
+  // Express treats falsy errors and 'route'/'router' as control flow, not errors.
+  const forwarded = error && error !== 'route' && error !== 'router' ? error : new Error('Internal error');
+  const next = res.req.next;
+  if (!next) {
+    res.status(500).json({ error: 'Internal error' });
+    return;
+  }
+  res.locals.litellmErrorHandled = true;
+  next(forwarded);
 }
+
+/**
+ * Final error middleware for this plugin's router. Only errors forwarded by
+ * sendError are answered here; anything else goes on to the next handler, so
+ * e.g. body-parser errors keep Backstage's own handling.
+ */
+export const errorResponseHandler: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  if (!res.locals.litellmErrorHandled) {
+    next(error);
+    return;
+  }
+  const { status, body } = toHttpError(error);
+  res.status(status).json(body);
+};

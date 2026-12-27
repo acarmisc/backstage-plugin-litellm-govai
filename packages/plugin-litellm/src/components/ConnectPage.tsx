@@ -1,4 +1,4 @@
-import { FC, useState } from 'react';
+import { FC, useEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -12,7 +12,7 @@ import { useAsync } from 'react-use';
 import { useApi } from '@backstage/core-plugin-api';
 import { Content, Progress } from '@backstage/core-components';
 import { liteLlmApiRef } from '../api';
-import { initialTeams, isLoopbackCallback, postToLoopback } from '../connect';
+import { initialTeams, loopbackCallbackUrl } from '../connect';
 
 /**
  * Confirmation page for local clients (abby-desktop installer, OpenCode plugins): mints one
@@ -22,7 +22,7 @@ import { initialTeams, isLoopbackCallback, postToLoopback } from '../connect';
 export const ConnectPage: FC = () => {
   const api = useApi(liteLlmApiRef);
   const [params] = useSearchParams();
-  const redirectUri = params.get('redirect_uri');
+  const callbackUrl = loopbackCallbackUrl(params.get('redirect_uri'));
   const state = params.get('state') ?? '';
   const client = params.get('client') || 'a local application';
   // Teams the client already holds keys for: left unticked, so only missing teams get a new key.
@@ -31,8 +31,19 @@ export const ConnectPage: FC = () => {
   const [selected, setSelected] = useState<Set<string> | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // Minted keys, handed back to the client by a form POST: keys never go in a URL or browser history.
+  const [keys, setKeys] = useState<string[]>();
+  const formRef = useRef<HTMLFormElement>(null);
+  const submitted = useRef(false);
 
-  if (!isLoopbackCallback(redirectUri)) {
+  useEffect(() => {
+    if (keys && !submitted.current) {
+      submitted.current = true;
+      formRef.current?.submit();
+    }
+  }, [keys]);
+
+  if (!callbackUrl) {
     return (
       <Content>
         <Alert severity="error">
@@ -57,9 +68,9 @@ export const ConnectPage: FC = () => {
     try {
       // No team membership: one personal key, as the backend allows.
       const ids = all.length ? all.filter(t => chosen.has(t.team_id)).map(t => t.team_id) : [undefined];
-      const keys: [string, string][] = [];
-      for (const id of ids) keys.push(['key', (await api.connectLocalClient(redirectUri, id)).key]);
-      postToLoopback(redirectUri, [['state', state], ...keys]);
+      const minted: string[] = [];
+      for (const id of ids) minted.push((await api.connectLocalClient(callbackUrl, id)).key);
+      setKeys(minted);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -90,6 +101,14 @@ export const ConnectPage: FC = () => {
             </FormGroup>
           )}
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {keys && (
+            <form ref={formRef} method="POST" action={callbackUrl}>
+              <input type="hidden" name="state" value={state} />
+              {keys.map((key, i) => (
+                <input key={i} type="hidden" name="key" value={key} />
+              ))}
+            </form>
+          )}
           <Button
             variant="contained"
             onClick={connect}

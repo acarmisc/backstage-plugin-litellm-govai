@@ -10,6 +10,8 @@ export function isLoopbackCallback(uri: string | null): uri is string {
     const url = new URL(uri);
     return (
       url.protocol === 'http:' &&
+      url.username === '' &&
+      url.password === '' &&
       (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
       url.pathname === '/callback' &&
       url.search === '' &&
@@ -20,20 +22,16 @@ export function isLoopbackCallback(uri: string | null): uri is string {
   }
 }
 
-/** Hands the keys to the local client as a form POST, so they never land in a URL or the browser history. */
-export function postToLoopback(redirectUri: string, fields: [string, string][]): void {
-  const form = document.createElement('form');
-  form.method = 'POST';
-  form.action = redirectUri;
-  for (const [name, value] of fields) {
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = name;
-    input.value = value;
-    form.appendChild(input);
-  }
-  document.body.appendChild(form);
-  form.submit();
+/**
+ * Rebuilds the callback from constants and a numeric port, so only a clean loopback address reaches
+ * the form action. Undefined when the redirect_uri is not an accepted loopback callback.
+ */
+export function loopbackCallbackUrl(uri: string | null): string | undefined {
+  if (!isLoopbackCallback(uri)) return undefined;
+  const url = new URL(uri);
+  const host = url.hostname === 'localhost' ? 'localhost' : '127.0.0.1';
+  const port = url.port ? `:${Number(url.port)}` : '';
+  return `http://${host}${port}/callback`;
 }
 
 /** Teams ticked when the page opens: only the ones the client has no key for, when it says (`have`). */

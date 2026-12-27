@@ -4356,14 +4356,22 @@ describe('router /opencode/connect — enabled', () => {
     }
   });
 
-  test('GET escapes request values in the confirmation form', async () => {
+  test('400 when redirect_uri carries a query string with markup', async () => {
     const uri = encodeURIComponent(`http://localhost:1456/callback?x="'><script>alert(1)</script>`);
-    const { status, body } = await reqNoRedirect(h.baseUrl, `/opencode/connect?redirect_uri=${uri}`, {
+    const { status } = await reqNoRedirect(h.baseUrl, `/opencode/connect?redirect_uri=${uri}`, {
+      authRef: 'user:default/alice',
+    });
+    assert.strictEqual(status, 400);
+  });
+
+  test('GET with a team renders a static page that reflects no request data', async () => {
+    const { status, body } = await reqNoRedirect(h.baseUrl, `${CONNECT}&team=finance`, {
       authRef: 'user:default/alice',
     });
     assert.strictEqual(status, 200);
-    assert.ok(!body.includes('<script>'));
-    assert.ok(body.includes('&quot;&#39;&gt;&lt;script&gt;'));
+    assert.match(body, /for the team selected in the app that opened this page/);
+    assert.ok(!body.includes('finance'));
+    assert.ok(!body.includes('localhost:1456'));
   });
 
   test('GET returns HTML 200 with a form (no state change)', async () => {
@@ -4373,7 +4381,7 @@ describe('router /opencode/connect — enabled', () => {
     assert.strictEqual(status, 200);
     assert.match(body, /Connect to OpenCode/);
     assert.match(body, /form.*method="POST"/);
-    assert.match(body, /name="redirect_uri"/);
+    assert.doesNotMatch(body, /type="hidden"/);
     // No key generated yet.
     assert.strictEqual(h.client.calls.generateKey.length, 0);
     assert.strictEqual(h.client.calls.regenerateKey.length, 0);
@@ -4635,6 +4643,22 @@ describe('router /opencode/connect — enabled', () => {
     // Validation should reject because the team is not in userInfo.teams,
     // but if it somehow got through, the output should be escaped.
     assert.strictEqual(status, 403);
+  });
+
+  test('POST reads redirect_uri and team from the query string when the form body is empty (browser flow)', async () => {
+    const { status, location } = await reqPostForm(
+      h.baseUrl,
+      `${CONNECT}&team=finance`,
+      {},
+      { authRef: 'user:default/alice' },
+    );
+    assert.strictEqual(status, 302);
+    const url = new URL(location!);
+    assert.strictEqual(url.origin, 'http://localhost:1456');
+    assert.strictEqual(url.pathname, '/callback');
+    assert.ok(url.searchParams.get('key'));
+    assert.strictEqual(url.searchParams.get('team'), 'finance');
+    assert.strictEqual(h.client.calls.generateKey.at(-1).team_id, 'finance');
   });
 
   test('/config exposes opencode.enabled for the frontend', async () => {

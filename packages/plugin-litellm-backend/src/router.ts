@@ -32,7 +32,7 @@ import { readTeamBudgetVisibility } from './teamBudgetVisibility';
 import { readOpencodeConfig } from './opencode';
 import { readMemberBreakdownConfig } from './teamMemberUsage';
 import { readLangfuseConfig } from './langfuse';
-import { sendError } from './errors';
+import { sendError, errorResponseHandler } from './errors';
 import type { RouterContext } from './routes/context';
 import { createRequireUser } from './routes/middleware/withUser';
 import { withUserInfoCache } from './services/userInfoCache';
@@ -416,6 +416,9 @@ export async function createRouter(options: RouterOptions): Promise<Router> {
   registerTeamUsageRoutes(router, ctx);
   registerInsightsRoutes(router, ctx);
   registerBridgeRoutes(router, ctx, { config, tokenVerifier: options.tokenVerifier });
+
+  // Last: builds the response for errors forwarded by sendError.
+  router.use(errorResponseHandler);
 
   return router;
 }
