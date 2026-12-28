@@ -26,6 +26,7 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
     userProvisioning,
     allowUnlimitedBudget,
     teamRequired,
+    fixedTeam,
     keyValidationConfig,
   } = ctx;
   const { config } = bridgeOpts;
@@ -144,6 +145,7 @@ export function registerBridgeRoutes(router: Router, ctx: RouterContext, bridgeO
           config: {
             allowUnlimitedBudget,
             teamRequired,
+            fixedTeam,
           },
           logger,
           keyValidationConfig,
