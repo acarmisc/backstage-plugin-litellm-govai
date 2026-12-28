@@ -242,8 +242,22 @@ export class LiteLlmApi implements LiteLlmApiInterface {
     return this.get<PaginatedAuditLogs>('/audit', strParams);
   }
 
+  /**
+   * LiteLLM lists a model once per deployment, and the UI keys its rows by
+   * `model_name`, so keep one entry per name: the first deployment's fields,
+   * with the access groups of all of them.
+   */
   async listModels(): Promise<ModelInfo[]> {
-    return this.get<ModelInfo[]>('/models');
+    const byName = new Map<string, ModelInfo>();
+    for (const m of await this.get<ModelInfo[]>('/models')) {
+      const seen = byName.get(m.model_name);
+      if (!seen) {
+        byName.set(m.model_name, m);
+      } else if (m.access_groups?.length) {
+        seen.access_groups = [...new Set([...(seen.access_groups ?? []), ...m.access_groups])];
+      }
+    }
+    return [...byName.values()];
   }
 
   /** Mints (or rotates) the caller's connect-flow key, optionally bound to one of their teams. */

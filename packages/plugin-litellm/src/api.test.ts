@@ -416,3 +416,17 @@ describe('validation error details', () => {
     );
   });
 });
+
+describe('listModels', () => {
+  test('returns one entry per model_name when LiteLLM lists a model once per deployment', async () => {
+    const { api } = makeApi(200, [
+      { model_name: 'kimi', mode: 'chat', input_cost_per_token: 1, access_groups: ['a'] },
+      { model_name: 'haiku', mode: 'chat' },
+      { model_name: 'kimi', mode: 'chat', input_cost_per_token: 2, access_groups: ['b', 'a'] },
+    ]);
+    const models = await api.listModels();
+    assert.deepStrictEqual(models.map(m => m.model_name), ['kimi', 'haiku']);
+    assert.strictEqual(models[0].input_cost_per_token, 1);
+    assert.deepStrictEqual(models[0].access_groups, ['a', 'b']);
+  });
+});
